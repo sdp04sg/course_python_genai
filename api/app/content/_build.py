@@ -61,6 +61,44 @@ def qa(question: str, answer: str, application: str) -> dict:
     return {"question": question, "answer": answer, "application": application}
 
 
+DIFFICULTIES = ("Easy", "Medium", "Hard")
+
+
+def problem(
+    id: str,
+    title: str,
+    difficulty: str,
+    category: str,
+    prompt: str,
+    hints: list[str],
+    solution: list[dict],
+    lessons: list[str],
+    examples: str | None = None,
+    tags: list[str] | None = None,
+) -> dict:
+    """An interview problem: the question, hints revealed one at a time, and a worked answer.
+
+    `solution` is a list of `section()`s (approach, code, complexity, follow-ups...);
+    `lessons` are the lesson ids that teach what the problem needs.
+    """
+    if difficulty not in DIFFICULTIES:
+        raise ValueError(f"{id}: difficulty must be one of {DIFFICULTIES}")
+    item = {
+        "id": id,
+        "title": title,
+        "difficulty": difficulty,
+        "category": category,
+        "tags": list(tags or []),
+        "prompt": prompt.strip(),
+        "hints": hints,
+        "solution": solution,
+        "lessons": lessons,
+    }
+    if examples is not None:
+        item["examples"] = _code(examples)
+    return item
+
+
 def lesson(
     summary: str,
     sections: list[dict],

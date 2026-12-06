@@ -696,4 +696,303 @@ CONTENT = {
         ],
         "typescript",
     ),
+    "ts-advanced-types": lesson(
+        "TypeScript can compute new types from existing ones. Utility types such as `Partial`, `Pick` and `Omit` cover everyday needs, `keyof` and indexed access types describe keys and values, and mapped and conditional types let you write your own transformations, so every type stays in sync with a single source of truth.",
+        [
+            section(
+                "Built-in utility types",
+                "Instead of copying a type and editing the copy by hand, derive the variant you need. When the original type changes, every derived type changes with it.",
+                r'''
+                interface User {
+                  id: number
+                  name: string
+                  email: string
+                  password: string
+                  role: 'admin' | 'member'
+                }
+
+                type PublicUser = Omit<User, 'password'>              // everything except password
+                type UserSummary = Pick<User, 'id' | 'name'>          // only these keys
+                type UserDraft = Partial<User>                        // every field optional
+                type FrozenUser = Readonly<User>                      // no reassignment
+                type UsersById = Record<number, PublicUser>           // a dictionary type
+                type Role = User['role']                              // 'admin' | 'member' (indexed access)
+
+                type UserUpdate = Partial<Omit<User, 'id'>> & Pick<User, 'id'>   // id required, the rest optional
+
+                const update: UserUpdate = { id: 7, name: 'Grace' }  // OK
+                ''',
+                "typescript",
+            ),
+            section(
+                "keyof, generics and type-safe helpers",
+                "`keyof T` is the union of T's keys. Combine it with a generic constraint, `K extends keyof T`, to write helpers whose return types follow their arguments.",
+                r'''
+                function pick<T, K extends keyof T>(obj: T, keys: K[]): Pick<T, K> {
+                  const result = {} as Pick<T, K>
+                  for (const key of keys) result[key] = obj[key]
+                  return result
+                }
+
+                function getProp<T, K extends keyof T>(obj: T, key: K): T[K] {
+                  return obj[key]
+                }
+
+                const user = { id: 1, name: 'Ada', admin: true }
+                const summary = pick(user, ['id', 'name'])     // type: { id: number; name: string }
+                const isAdmin = getProp(user, 'admin')         // type: boolean
+                // getProp(user, 'email')                      // error: '"email"' isn't one of the keys
+                ''',
+                "typescript",
+            ),
+            section(
+                "Mapped and conditional types",
+                "A mapped type loops over keys: `{ [K in keyof T]: ... }`. A conditional type chooses between types with `T extends U ? X : Y`, and `infer` captures part of a type. The built-in utilities are written this way. Combined with `as const`, they turn runtime values into precise types.",
+                r'''
+                type Nullable<T> = { [K in keyof T]: T[K] | null }
+                type Getters<T> = { [K in keyof T & string as `get${Capitalize<K>}`]: () => T[K] }
+
+                type ElementOf<T> = T extends readonly (infer Item)[] ? Item : never
+                type Unwrap<T> = T extends Promise<infer Value> ? Value : T
+
+                type A = ElementOf<string[]>                    // string
+                type B = Unwrap<Promise<number>>                // number
+                type C = Getters<{ name: string; age: number }> // { getName: () => string; getAge: () => number }
+
+                const STATUSES = ['draft', 'published', 'archived'] as const
+                type Status = (typeof STATUSES)[number]         // 'draft' | 'published' | 'archived'
+                ''',
+                "typescript",
+            ),
+        ],
+        [
+            "Derive types with `Omit`, `Pick`, `Partial` and `Record` instead of duplicating them.",
+            "`T[K]` reads a property's type; `keyof T` lists the keys.",
+            "`K extends keyof T` makes helpers type-safe for any object.",
+            "Mapped types transform every key; conditional types with `infer` extract parts of types.",
+            "`as const` plus `(typeof X)[number]` turns a runtime list into a union type.",
+        ],
+        r'''
+        interface User {
+          id: number
+          name: string
+          email: string
+          password: string
+          role: 'admin' | 'member'
+        }
+
+        type PublicUser = Omit<User, 'password'>
+        type UserUpdate = Pick<User, 'id'> & Partial<Omit<User, 'id'>>
+        type ElementOf<T> = T extends readonly (infer Item)[] ? Item : never
+
+        function pick<T, K extends keyof T>(obj: T, keys: readonly K[]): Pick<T, K> {
+          const result = {} as Pick<T, K>
+          for (const key of keys) result[key] = obj[key]
+          return result
+        }
+
+        function toPublic(user: User): PublicUser {
+          const { password: _password, ...rest } = user     // drop the secret field
+          return rest
+        }
+
+        function applyUpdate(user: User, update: UserUpdate): User {
+          if (update.id !== user.id) throw new Error('id mismatch')
+          return { ...user, ...update }
+        }
+
+        const ada: User = { id: 1, name: 'Ada', email: 'ada@example.com', password: 'x', role: 'admin' }
+        const visible: PublicUser = toPublic(ada)
+        const renamed = applyUpdate(ada, { id: 1, name: 'Ada Lovelace' })
+        const contact = pick(ada, ['name', 'email'])            // { name: string; email: string }
+        const firstTag: ElementOf<string[]> = 'typescript'
+
+        console.log(visible, renamed.name, contact, firstTag)
+        // @ts-expect-error: password isn't part of PublicUser
+        console.log(visible.password)
+        ''',
+        [
+            question("What is `Omit<User, 'password'>`?",
+                     ["User with password made optional", "User without the password property", "Only the password property", "A type error"], 1,
+                     "`Omit` builds a new type with every property except the listed keys."),
+            question("Given `const COLORS = ['red', 'green'] as const`, what is `(typeof COLORS)[number]`?",
+                     ["string", "'red' | 'green'", "number", "readonly string[]"], 1,
+                     "`as const` keeps the literal values, and indexing with `number` gives the union of the elements."),
+            question("What does `K extends keyof T` achieve in `function get<T, K extends keyof T>(obj: T, key: K): T[K]`?",
+                     ["It makes K a number", "It restricts key to T's real keys, so the return type is that property's type", "It copies T", "Nothing at compile time"], 1,
+                     "Passing a key that doesn't exist becomes a compile error, and the result is typed precisely."),
+        ],
+        "typescript",
+    ),
+    "ts-testing": lesson(
+        "Types catch mistakes at compile time, but tests check behaviour, and runtime validation protects you from data the compiler never saw, such as API responses. Vitest runs fast TypeScript tests with a Jest-compatible API, and type guards (or schema libraries such as Zod) validate unknown data.",
+        [
+            section(
+                "Your first Vitest tests",
+                "Install it with `npm install -D vitest`, add `\"test\": \"vitest\"` to the scripts in `package.json`, and put tests in `*.test.ts` files. `describe` groups tests, `it` (or `test`) defines one, and `expect` makes assertions. Vitest understands TypeScript and your Vite config out of the box, and it re-runs tests when you save.",
+                r'''
+                // price.ts
+                export function formatPrice(cents: number, currency = 'USD'): string {
+                  if (!Number.isInteger(cents) || cents < 0) throw new RangeError('cents must be a non-negative integer')
+                  return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100)
+                }
+
+                // price.test.ts
+                import { describe, expect, it } from 'vitest'
+                import { formatPrice } from './price'
+
+                describe('formatPrice', () => {
+                  it('formats cents as dollars', () => {
+                    expect(formatPrice(1999)).toBe('$19.99')
+                  })
+                  it.each([
+                    [0, '$0.00'],
+                    [100000, '$1,000.00'],
+                  ])('formats %i as %s', (cents, expected) => {
+                    expect(formatPrice(cents)).toBe(expected)
+                  })
+                  it('rejects fractions of a cent', () => {
+                    expect(() => formatPrice(10.5)).toThrow(RangeError)
+                  })
+                })
+                ''',
+                "typescript",
+            ),
+            section(
+                "Mock fetch and test async code",
+                "Keep tests independent of the network: replace `fetch` with a mock that returns a canned `Response`, then await the function under test. `vi.fn()` records its calls so you can assert what was requested, `vi.stubGlobal` swaps a global, and `vi.unstubAllGlobals()` restores it.",
+                r'''
+                // courses.ts
+                export interface Course { id: string; title: string }
+
+                export async function loadCourses(): Promise<Course[]> {
+                  const response = await fetch('/api/courses')
+                  if (!response.ok) throw new Error(`Request failed: ${response.status}`)
+                  return (await response.json()) as Course[]
+                }
+
+                // courses.test.ts
+                import { afterEach, expect, it, vi } from 'vitest'
+                import { loadCourses } from './courses'
+
+                afterEach(() => vi.unstubAllGlobals())
+
+                it('returns the courses from the API', async () => {
+                  const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify([{ id: 'py', title: 'Python' }])))
+                  vi.stubGlobal('fetch', fetchMock)
+                  await expect(loadCourses()).resolves.toEqual([{ id: 'py', title: 'Python' }])
+                  expect(fetchMock).toHaveBeenCalledWith('/api/courses')
+                })
+
+                it('throws on a server error', async () => {
+                  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('oops', { status: 500 })))
+                  await expect(loadCourses()).rejects.toThrow('Request failed: 500')
+                })
+                ''',
+                "typescript",
+            ),
+            section(
+                "Validate data at runtime",
+                "`response.json()` returns `any`, and a cast such as `as Course[]` only silences the compiler: if the API changes shape, the bug shows up far away. A type guard checks the shape and narrows `unknown` to a real type. For larger schemas, libraries such as Zod let you declare the schema once and infer the TypeScript type from it.",
+                r'''
+                export interface Course { id: string; title: string; lessons: number }
+
+                function isCourse(value: unknown): value is Course {
+                  if (typeof value !== 'object' || value === null) return false
+                  const v = value as Record<string, unknown>
+                  return typeof v.id === 'string' && typeof v.title === 'string' && Number.isInteger(v.lessons)
+                }
+
+                export function parseCourses(data: unknown): Course[] {
+                  if (!Array.isArray(data) || !data.every(isCourse)) {
+                    throw new TypeError('Unexpected response shape from /api/courses')
+                  }
+                  return data
+                }
+
+                // With Zod (npm install zod) the same check is:
+                //   const CourseSchema = z.object({ id: z.string(), title: z.string(), lessons: z.number().int() })
+                //   type Course = z.infer<typeof CourseSchema>
+                //   const courses = z.array(CourseSchema).parse(await response.json())
+                ''',
+                "typescript",
+            ),
+        ],
+        [
+            "Vitest runs TypeScript tests with `describe`, `it` and `expect`; `it.each` covers many cases at once.",
+            "Mock network calls (`vi.fn`, `vi.stubGlobal`) so tests are fast and deterministic.",
+            "Test async code with `await expect(promise).resolves` or `.rejects`.",
+            "Casting API data with `as` checks nothing; validate it with a type guard or a schema.",
+            "Test behaviour and edge cases, not implementation details.",
+        ],
+        r'''
+        // courses.ts
+        export interface Course { id: string; title: string; lessons: number }
+
+        function isCourse(value: unknown): value is Course {
+          if (typeof value !== 'object' || value === null) return false
+          const v = value as Record<string, unknown>
+          return typeof v.id === 'string' && typeof v.title === 'string' && Number.isInteger(v.lessons)
+        }
+
+        export function formatPrice(cents: number): string {
+          if (!Number.isInteger(cents) || cents < 0) throw new RangeError('cents must be a non-negative integer')
+          return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100)
+        }
+
+        export async function loadCourses(): Promise<Course[]> {
+          const response = await fetch('/api/courses')
+          if (!response.ok) throw new Error(`Request failed: ${response.status}`)
+          const data: unknown = await response.json()
+          if (!Array.isArray(data) || !data.every(isCourse)) throw new TypeError('Unexpected response shape')
+          return data
+        }
+
+        // courses.test.ts
+        import { afterEach, describe, expect, it, vi } from 'vitest'
+        import { formatPrice, loadCourses } from './courses'
+
+        const respondWith = (body: unknown, status = 200) =>
+          vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status })))
+
+        afterEach(() => vi.unstubAllGlobals())
+
+        describe('formatPrice', () => {
+          it.each([[0, '$0.00'], [1999, '$19.99'], [123456, '$1,234.56']])('formats %i as %s', (cents, text) => {
+            expect(formatPrice(cents)).toBe(text)
+          })
+          it('rejects negative and fractional cents', () => {
+            expect(() => formatPrice(-1)).toThrow(RangeError)
+            expect(() => formatPrice(1.5)).toThrow(RangeError)
+          })
+        })
+
+        describe('loadCourses', () => {
+          it('returns valid courses', async () => {
+            respondWith([{ id: 'py', title: 'Python', lessons: 8 }])
+            await expect(loadCourses()).resolves.toEqual([{ id: 'py', title: 'Python', lessons: 8 }])
+          })
+          it('rejects a malformed response', async () => {
+            respondWith([{ id: 'py', title: 42 }])
+            await expect(loadCourses()).rejects.toThrow(TypeError)
+          })
+          it('reports HTTP errors', async () => {
+            respondWith({ detail: 'boom' }, 500)
+            await expect(loadCourses()).rejects.toThrow('Request failed: 500')
+          })
+        })
+        ''',
+        [
+            question("What does `const data = (await response.json()) as Course[]` check at runtime?",
+                     ["That every item is a Course", "Nothing: `as` only tells the compiler to trust you", "That the array isn't empty", "The HTTP status"], 1,
+                     "Type assertions disappear when TypeScript compiles; validate unknown data explicitly."),
+            question("Why mock `fetch` in unit tests?",
+                     ["Real fetch doesn't work in TypeScript", "To make tests fast, deterministic and independent of a running server", "Vitest forbids network calls", "To speed up the browser"], 1,
+                     "Tests that depend on a live server fail for reasons unrelated to your code."),
+            question("What is `value is Course` in `function isCourse(value: unknown): value is Course`?",
+                     ["A runtime assertion that throws", "A type predicate: when the function returns true, TypeScript narrows value to Course", "A cast", "A generic constraint"], 1,
+                     "Type predicates connect a runtime check to compile-time narrowing."),
+        ],
+        "typescript",
+    ),
 }

@@ -49,10 +49,22 @@ COURSES = [
                         "minutes": 35,
                     },
                     {
+                        "id": "python-strings",
+                        "title": "Process text with string methods and f-strings",
+                        "practice": "Write `clean_names()` that trims spaces, fixes capitalisation and drops blank entries from a list of names, then print them as an aligned, numbered table with f-strings.",
+                        "minutes": 35,
+                    },
+                    {
                         "id": "python-collections",
                         "title": "Work with lists, dictionaries, and sets",
                         "practice": "Build a small contact book with add, find, and list operations.",
                         "minutes": 40,
+                    },
+                    {
+                        "id": "python-comprehensions",
+                        "title": "Write comprehensions and use built-in helpers",
+                        "practice": "From a list of order dictionaries, build a list of totals, each customer's spending, the set of products and the top three orders, using comprehensions, `sorted`, `zip`, `any` and `all`.",
+                        "minutes": 35,
                     },
                 ],
             },
@@ -118,6 +130,12 @@ COURSES = [
                         "title": "Build and manipulate linked lists",
                         "practice": "Implement a singly linked list with append, delete, and reverse, and write a test for each method.",
                         "minutes": 50,
+                    },
+                    {
+                        "id": "dsa-prefix-monotonic",
+                        "title": "Use prefix sums and monotonic stacks",
+                        "practice": "Answer many 'total sales from day i to day j' queries in O(1) with a prefix-sum array, then find how many days each day waits for higher sales, using a monotonic stack.",
+                        "minutes": 45,
                     },
                 ],
             },
@@ -206,6 +224,12 @@ COURSES = [
                         "minutes": 45,
                     },
                     {
+                        "id": "dsa-bit-manipulation",
+                        "title": "Use bit manipulation",
+                        "practice": "Write functions that grant, revoke and check permission bits in an integer, count the set bits, and list every subset of a small list with a bitmask.",
+                        "minutes": 40,
+                    },
+                    {
                         "id": "dsa-tries-practice",
                         "title": "Build a trie and practice timed problem solving",
                         "practice": "Build a trie-based autocomplete, then solve three mixed problems in 60 minutes and review their complexity.",
@@ -260,9 +284,21 @@ COURSES = [
                         "minutes": 40,
                     },
                     {
+                        "id": "pyadv-pattern-matching",
+                        "title": "Use structural pattern matching",
+                        "practice": "Write a function that handles JSON-like commands such as `{\"action\": \"move\", \"x\": 1, \"y\": 2}` with `match`, including guards and a default case for unknown commands.",
+                        "minutes": 40,
+                    },
+                    {
                         "id": "pyadv-data-model",
                         "title": "Make classes feel built-in with special methods",
                         "practice": "Build a Vector class that supports +, ==, len(), iteration, and a helpful repr.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "pyadv-descriptors",
+                        "title": "Control attributes with descriptors, __slots__ and metaclasses",
+                        "practice": "Write a `Positive` descriptor that rejects zero, negative and non-numeric values, use it for a product's price and stock, and add `__slots__` to the class.",
                         "minutes": 45,
                     },
                 ],
@@ -365,6 +401,12 @@ COURSES = [
                         "minutes": 55,
                     },
                     {
+                        "id": "fastapi-sqlalchemy",
+                        "title": "Use SQLAlchemy and Alembic migrations",
+                        "practice": "Model authors and books with SQLAlchemy 2.0, add `POST /books` and `GET /authors/{id}/books` with a session dependency, and write an Alembic migration that adds a `published_year` column.",
+                        "minutes": 50,
+                    },
+                    {
                         "id": "fastapi-dependencies",
                         "title": "Reuse logic with dependency injection",
                         "practice": "Provide a database session through a FastAPI dependency.",
@@ -375,6 +417,12 @@ COURSES = [
             {
                 "title": "Reliable APIs",
                 "lessons": [
+                    {
+                        "id": "fastapi-auth",
+                        "title": "Secure endpoints with OAuth2 and JWT",
+                        "practice": "Add a `/token` login route that checks a hashed password and returns a JWT, protect `/me` and an admin-only route with dependencies, and test both with TestClient.",
+                        "minutes": 50,
+                    },
                     {
                         "id": "fastapi-errors",
                         "title": "Handle errors, status codes, and configuration",
@@ -440,6 +488,29 @@ COURSES = [
                         "title": "Web security essentials: injection, XSS, CSRF and SSRF",
                         "practice": "Find and fix an SQL injection, an XSS bug and an SSRF bug in a small app.",
                         "minutes": 50,
+                    },
+                ],
+            },
+            {
+                "title": "Caching, jobs and real time",
+                "lessons": [
+                    {
+                        "id": "be-redis",
+                        "title": "Cache and coordinate with Redis",
+                        "practice": "Add cache-aside caching with a TTL to a slow lookup, a per-user rate limit, and a lock that only its owner can release, testing them with fakeredis.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "be-jobs",
+                        "title": "Run background jobs with task queues",
+                        "practice": "Move a welcome email out of the signup request into a background job with retries, exponential backoff, idempotency and a dead-letter queue.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "be-realtime",
+                        "title": "Push updates in real time: WebSockets and server-sent events",
+                        "practice": "Build a FastAPI chat room that broadcasts each message over WebSockets and an endpoint that streams a job's progress as server-sent events, then test both with TestClient.",
+                        "minutes": 45,
                     },
                 ],
             },
@@ -546,6 +617,18 @@ COURSES = [
                         "practice": "Store lesson metadata in a JSONB column, query a nested key and add a GIN index for containment queries.",
                         "minutes": 45,
                     },
+                    {
+                        "id": "pg-views-functions",
+                        "title": "Reuse logic with views, functions and triggers",
+                        "practice": "Create a view of customer totals, a materialized daily sales report, a lifetime-value function and a trigger that keeps `updated_at` current.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "pg-full-text",
+                        "title": "Search text with full-text search and trigram indexes",
+                        "practice": "Add ranked, highlighted search to an articles table with a weighted, generated `tsvector` column and a GIN index, plus typo-tolerant title search with `pg_trgm`.",
+                        "minutes": 45,
+                    },
                 ],
             },
             {
@@ -634,6 +717,12 @@ COURSES = [
                         "practice": "Compute each course's average score and its top three students with one pipeline.",
                         "minutes": 45,
                     },
+                    {
+                        "id": "mongo-search",
+                        "title": "Text, geospatial and vector search",
+                        "practice": "Create a weighted text index and run a relevance-sorted search, find the three stores nearest a customer with `$geoNear`, and sketch an Atlas `$vectorSearch` pipeline.",
+                        "minutes": 45,
+                    },
                 ],
             },
             {
@@ -643,6 +732,12 @@ COURSES = [
                         "id": "mongo-python",
                         "title": "Use MongoDB from Python with PyMongo",
                         "practice": "Write a StudentRepository class with create, get-by-id and search methods.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "mongo-validation-streams",
+                        "title": "Schema validation, TTL indexes and change streams",
+                        "practice": "Add a `$jsonSchema` validator to orders and watch an invalid insert fail, expire sessions with a TTL index, and print paid orders from a change stream.",
                         "minutes": 45,
                     },
                     {
@@ -699,6 +794,12 @@ COURSES = [
                         "practice": "Write a typed helper that groups lessons by module.",
                         "minutes": 45,
                     },
+                    {
+                        "id": "ts-advanced-types",
+                        "title": "Use utility, mapped and conditional types",
+                        "practice": "From a `User` type, derive `PublicUser` and `UserUpdate`, write a type-safe `pick` helper, and write a conditional type that extracts an array's element type.",
+                        "minutes": 45,
+                    },
                 ],
             },
             {
@@ -726,6 +827,12 @@ COURSES = [
                         "title": "Work with promises and async/await",
                         "practice": "Submit a form and disable it while the API request is in progress.",
                         "minutes": 40,
+                    },
+                    {
+                        "id": "ts-testing",
+                        "title": "Test TypeScript with Vitest and validate API data",
+                        "practice": "Write Vitest tests for a price formatter and an async `loadCourses` function with a mocked `fetch`, and add a type guard that rejects malformed API responses.",
+                        "minutes": 45,
                     },
                     {
                         "id": "ts-build",
@@ -833,9 +940,26 @@ COURSES = [
                         "minutes": 45,
                     },
                     {
+                        "id": "docker-production",
+                        "title": "Run containers in production: limits, restarts and logs",
+                        "practice": "Run your API with memory and CPU limits, a restart policy, a health check, a read-only filesystem and log rotation, then watch a restart policy and an out-of-memory kill in action.",
+                        "minutes": 45,
+                    },
+                    {
                         "id": "docker-ci-deploy",
                         "title": "Build in CI, push to a registry, and deploy",
                         "practice": "Build and push your image to GitHub Container Registry with GitHub Actions, then deploy it to a container host.",
+                        "minutes": 60,
+                    },
+                ],
+            },
+            {
+                "title": "Orchestration",
+                "lessons": [
+                    {
+                        "id": "docker-kubernetes",
+                        "title": "From Compose to Kubernetes: pods, deployments and services",
+                        "practice": "On a local cluster, deploy your API as a 3-replica Deployment behind a Service with probes, then roll out a new image version and roll it back.",
                         "minutes": 60,
                     },
                 ],
@@ -903,6 +1027,18 @@ COURSES = [
                         "practice": "Build a hash ring with virtual nodes and measure how many keys move when a node is added.",
                         "minutes": 45,
                     },
+                    {
+                        "id": "sd-consensus",
+                        "title": "Leader election, consensus and distributed locks",
+                        "practice": "Explain how a 5-node Raft cluster elects a leader and commits a write, then implement a lease-based lock with fencing tokens that rejects a stale holder's writes.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "sd-object-storage",
+                        "title": "Store files with object storage and CDNs",
+                        "practice": "Design photo uploads with presigned URLs, background thumbnail processing and CDN delivery, and implement how a presigned URL is signed and checked.",
+                        "minutes": 45,
+                    },
                 ],
             },
             {
@@ -913,6 +1049,12 @@ COURSES = [
                         "title": "Message queues, events and idempotent consumers",
                         "practice": "Build a worker that applies each order once, even when messages are delivered twice.",
                         "minutes": 45,
+                    },
+                    {
+                        "id": "sd-streaming",
+                        "title": "Event streaming and stream processing",
+                        "practice": "Design a page-view analytics pipeline on a partitioned log, and implement windowed counting that ignores duplicates and drops events behind the watermark.",
+                        "minutes": 50,
                     },
                     {
                         "id": "sd-reliability",
@@ -986,6 +1128,12 @@ COURSES = [
                         "minutes": 50,
                     },
                     {
+                        "id": "ai-streaming",
+                        "title": "Stream model responses to users",
+                        "practice": "Stream an answer token by token from an OpenAI-compatible API with httpx, forward it to the browser from FastAPI as server-sent events, and test it with a mock transport.",
+                        "minutes": 45,
+                    },
+                    {
                         "id": "ai-embeddings",
                         "title": "Explore embeddings and semantic search",
                         "practice": "Find the most relevant lesson for a learner's free-text question.",
@@ -1025,6 +1173,12 @@ COURSES = [
                         "practice": "Handle provider timeouts clearly and record latency without logging prompts.",
                         "minutes": 50,
                     },
+                    {
+                        "id": "ai-cost",
+                        "title": "Cut cost and latency: caching, batching and model routing",
+                        "practice": "Wrap a model call with an exact-match cache, route simple questions to a cheaper model, and estimate the monthly cost before and after for a given traffic profile.",
+                        "minutes": 40,
+                    },
                 ],
             },
         ],
@@ -1049,6 +1203,18 @@ COURSES = [
                         "title": "Limit tool access and validate every call",
                         "practice": "Add input validation and a tool allowlist to a toy agent.",
                         "minutes": 45,
+                    },
+                    {
+                        "id": "agent-memory",
+                        "title": "Manage context and memory in agents",
+                        "practice": "Give a chat agent a token budget: keep recent turns, fold older ones into a running summary, and inject relevant long-term facts from a small memory store.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "agent-multi",
+                        "title": "Coordinate multiple agents: orchestrator and workers",
+                        "practice": "Build an orchestrator that splits a question into sub-questions, runs workers in parallel with timeouts and a call budget, and has a reviewer report unanswered parts.",
+                        "minutes": 50,
                     },
                 ],
             },

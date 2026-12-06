@@ -830,4 +830,288 @@ CONTENT = {
         ],
         "yaml",
     ),
+    "docker-production": lesson(
+        "A container that works on your laptop needs a few more settings in production. Resource limits stop one container from starving the host, restart policies and health checks recover from failures, logs go to stdout with rotation, and the runtime is locked down.",
+        [
+            section(
+                "Resource limits",
+                "Without limits, a memory leak in one container can make the kernel kill other processes on the host. `--memory` sets a hard limit: above it the container is OOM-killed (exit code 137). `--cpus` caps CPU time, and `--pids-limit` stops runaway process creation. Size limits from measurements (`docker stats`), and make your app aware of them, for example by matching worker counts to the CPU limit.",
+                r'''
+                docker run -d --name api \
+                  --memory 512m --memory-swap 512m \
+                  --cpus 1.5 \
+                  --pids-limit 200 \
+                  -p 8000:8000 myapi:1.4.2
+
+                docker stats api --no-stream                  # live CPU and memory use
+                docker inspect api --format '{{.State.OOMKilled}} {{.State.ExitCode}}'   # "true 137" after an OOM kill
+                ''',
+                "shell",
+            ),
+            section(
+                "Restarts, health checks and graceful shutdown",
+                "A restart policy (`unless-stopped` or `on-failure`) brings crashed containers back. A `HEALTHCHECK` marks a running but broken container as unhealthy, which orchestrators use to replace it.\n\n"
+                "On `docker stop`, your process receives SIGTERM and, after a grace period (10 seconds by default), SIGKILL. Handle SIGTERM by finishing in-flight requests. Use the exec form of `CMD` so that your app is PID 1 and actually receives the signal (the shell form runs it under `/bin/sh`, which doesn't forward it), or run with `--init`.",
+                r'''
+                FROM python:3.13-slim
+                WORKDIR /app
+                COPY requirements.txt .
+                RUN pip install --no-cache-dir -r requirements.txt
+                COPY . .
+                USER 1000
+                HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 \
+                  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"
+                # Exec form: uvicorn is PID 1 and receives SIGTERM for a graceful shutdown
+                CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "20"]
+                ''',
+                "dockerfile",
+            ),
+            section(
+                "Logs and a locked-down runtime",
+                "Write logs to stdout and stderr, where Docker collects them, as structured JSON lines, and cap their size so they can't fill the disk. Then reduce what an attacker could do: a read-only root filesystem with a small writable tmpfs, no extra Linux capabilities, no privilege escalation, and an image pinned to a version.",
+                r'''
+                # compose.yaml (production settings)
+                services:
+                  api:
+                    image: registry.example.com/myapi:1.4.2      # a pinned version, never :latest
+                    restart: unless-stopped
+                    init: true
+                    read_only: true
+                    tmpfs: [/tmp]
+                    cap_drop: [ALL]
+                    security_opt: ["no-new-privileges:true"]
+                    stop_grace_period: 30s
+                    deploy:
+                      resources:
+                        limits: { cpus: "1.5", memory: 512M }
+                    logging:
+                      driver: json-file
+                      options: { max-size: "10m", max-file: "5" }
+                    healthcheck:
+                      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+                      interval: 30s
+                      timeout: 3s
+                      retries: 3
+                ''',
+                "yaml",
+            ),
+        ],
+        [
+            "Set memory and CPU limits; exit code 137 usually means the container was OOM-killed.",
+            "Use a restart policy plus a health check, so that broken containers are replaced.",
+            "Handle SIGTERM, and use the exec form of `CMD` (or `--init`) for a graceful shutdown.",
+            "Log to stdout as JSON, and rotate the logs.",
+            "Run read-only and non-root, with capabilities dropped and images pinned to a version.",
+        ],
+        r'''
+        # 1. Run the API with production settings
+        docker run -d --name api --init \
+          --memory 256m --memory-swap 256m --cpus 1 --pids-limit 200 \
+          --restart unless-stopped \
+          --read-only --tmpfs /tmp \
+          --cap-drop ALL --security-opt no-new-privileges:true \
+          --log-opt max-size=10m --log-opt max-file=3 \
+          -p 8000:8000 myapi:1.0.0
+        docker ps --format 'table {{.Names}}\t{{.Status}}'      # Up 40 seconds (healthy)
+        docker stats api --no-stream
+
+        # 2. Watch a restart policy at work: this container fails every time it starts
+        docker run -d --name crashy --restart on-failure:3 python:3.13-slim python -c "import sys; sys.exit(1)"
+        sleep 15
+        docker inspect crashy --format 'restarts={{.RestartCount}} exit={{.State.ExitCode}}'   # restarts=3 exit=1
+
+        # 3. See an out-of-memory kill: allocate 200 MB under a 64 MB limit
+        docker run --name greedy --memory 64m --memory-swap 64m python:3.13-slim python -c "x = bytearray(200_000_000)"
+        docker inspect greedy --format 'oom={{.State.OOMKilled}} exit={{.State.ExitCode}}'      # oom=true exit=137
+
+        # 4. Graceful stop: SIGTERM first, SIGKILL only after 30 seconds
+        docker stop --time 30 api
+        docker logs --tail 20 api
+        docker rm -f crashy greedy
+        ''',
+        [
+            question("A container exits with code 137 and `OOMKilled` is true. What happened?",
+                     ["It finished successfully", "It went over its memory limit and the kernel killed it", "The image was missing", "A health check failed"], 1,
+                     "137 is 128 + 9: the process received SIGKILL, here from the out-of-memory killer."),
+            question("Why use the exec form `CMD [\"uvicorn\", ...]` instead of the shell form `CMD uvicorn ...`?",
+                     ["It's shorter", "The shell form runs your app under `/bin/sh`, which doesn't forward SIGTERM, so shutdown isn't graceful", "The exec form builds faster", "The shell form can't use ports"], 1,
+                     "With the exec form, your app is PID 1 and receives the stop signal directly."),
+            question("What does `restart: unless-stopped` do?",
+                     ["Never restarts", "Restarts the container after crashes and daemon restarts, unless you stopped it yourself", "Restarts only after a successful exit", "Restarts every hour"], 1,
+                     "It keeps services running through crashes and reboots while respecting a manual stop."),
+        ],
+        "shell",
+    ),
+    "docker-kubernetes": lesson(
+        "Kubernetes runs containers across a cluster of machines and keeps them in the state you declare: how many replicas, which image, how they're reached and how they're checked. You describe that state in YAML manifests and `kubectl apply` them; controllers do the rest.",
+        [
+            section(
+                "The core objects",
+                "- **Pod**: one or more containers that share a network address; the smallest unit Kubernetes runs. Pods are disposable.\n"
+                "- **Deployment**: keeps N identical pods running and replaces them gradually during updates (rolling updates).\n"
+                "- **Service**: a stable name and virtual IP that load-balances across the matching pods, found by their labels.\n"
+                "- **ConfigMap** and **Secret**: configuration and credentials, injected as environment variables or files.\n"
+                "- **Ingress** (or the newer Gateway API): routes external HTTP traffic to services.\n"
+                "- **Namespace**: groups resources, for example per team or environment.\n\n"
+                "To practise locally, create a cluster with kind, minikube or Docker Desktop.",
+                r'''
+                kind create cluster --name dev                 # or: minikube start
+                kubectl get nodes
+                kubectl create namespace learn
+                kubectl config set-context --current --namespace learn
+                ''',
+                "shell",
+            ),
+            section(
+                "A Deployment and a Service",
+                "Labels connect everything: the Deployment's pod template sets `app: api`, and the Service sends traffic to pods with that label. A readiness probe decides when a pod receives traffic; a liveness probe restarts a pod that's stuck. Resource requests tell the scheduler how much CPU and memory each pod needs.",
+                r'''
+                apiVersion: apps/v1
+                kind: Deployment
+                metadata:
+                  name: api
+                spec:
+                  replicas: 3
+                  selector:
+                    matchLabels: { app: api }
+                  template:
+                    metadata:
+                      labels: { app: api }
+                    spec:
+                      containers:
+                        - name: api
+                          image: registry.example.com/myapi:1.0.0
+                          ports: [{ containerPort: 8000 }]
+                          envFrom:
+                            - configMapRef: { name: api-config }
+                            - secretRef: { name: api-secrets }
+                          resources:
+                            requests: { cpu: 250m, memory: 256Mi }
+                            limits: { memory: 512Mi }
+                          readinessProbe:
+                            httpGet: { path: /health, port: 8000 }
+                            periodSeconds: 5
+                          livenessProbe:
+                            httpGet: { path: /health, port: 8000 }
+                            initialDelaySeconds: 15
+                            periodSeconds: 10
+                ---
+                apiVersion: v1
+                kind: Service
+                metadata:
+                  name: api
+                spec:
+                  selector: { app: api }
+                  ports:
+                    - port: 80
+                      targetPort: 8000
+                ''',
+                "yaml",
+            ),
+            section(
+                "Deploy, scale, update and roll back",
+                "`kubectl apply -f` makes the cluster match your files, and it's safe to run again and again. Changing the image starts a rolling update: new pods start and must pass their readiness probe before old ones stop, so there's no downtime. If the new version misbehaves, `kubectl rollout undo` returns to the previous version.",
+                r'''
+                kubectl create configmap api-config --from-literal=LOG_LEVEL=info
+                kubectl create secret generic api-secrets --from-literal=DATABASE_URL='postgresql://...'
+                kubectl apply -f api.yaml
+                kubectl get pods -l app=api -o wide
+                kubectl port-forward service/api 8080:80          # then open http://localhost:8080/health
+
+                kubectl scale deployment api --replicas 5
+                kubectl set image deployment/api api=registry.example.com/myapi:1.1.0
+                kubectl rollout status deployment/api
+                kubectl rollout undo deployment/api               # back to 1.0.0
+                kubectl logs deployment/api --tail 50
+                kubectl describe pod <pod-name>                   # events: image pulls, probe failures, OOM kills
+                ''',
+                "shell",
+            ),
+        ],
+        [
+            "Declare the desired state in YAML and `kubectl apply` it; controllers keep reality matching it.",
+            "Deployments manage replicated pods and rolling updates; Services give them a stable address.",
+            "Labels and selectors connect Deployments, pods and Services.",
+            "Readiness gates traffic, liveness restarts stuck containers, and resource requests guide scheduling.",
+            "Use Compose for local development, and Kubernetes when you need multi-machine scheduling, self-healing and rolling updates at scale.",
+        ],
+        r'''
+        # api.yaml  —  apply with: kubectl apply -f api.yaml
+        apiVersion: v1
+        kind: ConfigMap
+        metadata:
+          name: api-config
+        data:
+          LOG_LEVEL: info
+        ---
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: api
+          labels: { app: api }
+        spec:
+          replicas: 3
+          strategy:
+            type: RollingUpdate
+            rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }     # never drop below 3 ready pods
+          selector:
+            matchLabels: { app: api }
+          template:
+            metadata:
+              labels: { app: api }
+            spec:
+              securityContext: { runAsNonRoot: true, runAsUser: 1000 }
+              containers:
+                - name: api
+                  image: registry.example.com/myapi:1.0.0
+                  ports: [{ containerPort: 8000 }]
+                  envFrom: [{ configMapRef: { name: api-config } }]
+                  resources:
+                    requests: { cpu: 250m, memory: 256Mi }
+                    limits: { memory: 512Mi }
+                  readinessProbe:
+                    httpGet: { path: /health, port: 8000 }
+                    periodSeconds: 5
+                  livenessProbe:
+                    httpGet: { path: /health, port: 8000 }
+                    initialDelaySeconds: 15
+                    periodSeconds: 10
+        ---
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: api
+        spec:
+          selector: { app: api }
+          ports: [{ port: 80, targetPort: 8000 }]
+        ---
+        apiVersion: autoscaling/v2
+        kind: HorizontalPodAutoscaler
+        metadata:
+          name: api
+        spec:
+          scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: api }
+          minReplicas: 3
+          maxReplicas: 10
+          metrics:
+            - type: Resource
+              resource: { name: cpu, target: { type: Utilization, averageUtilization: 70 } }
+        # Then:
+        #   kubectl rollout status deployment/api
+        #   kubectl set image deployment/api api=registry.example.com/myapi:1.1.0
+        #   kubectl rollout undo deployment/api
+        ''',
+        [
+            question("How does a Service know which pods to send traffic to?",
+                     ["By pod name", "By matching its selector against pod labels", "From a list of IP addresses in the image", "At random"], 1,
+                     "Selectors are dynamic: new pods with the matching label join automatically."),
+            question("A pod is running, but its readiness probe fails. What happens?",
+                     ["It's deleted immediately", "It keeps running but gets no traffic from the Service until it's ready", "Its node restarts", "Nothing"], 1,
+                     "Readiness controls traffic; it's the liveness probe that restarts containers."),
+            question("Which command returns a Deployment to its previous version?",
+                     ["kubectl delete deployment api", "kubectl rollout undo deployment/api", "kubectl apply --previous", "docker rollback"], 1,
+                     "Deployments keep their recent ReplicaSets, so undo just scales the previous one back up."),
+        ],
+        "yaml",
+    ),
 }

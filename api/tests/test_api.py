@@ -5,7 +5,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import app.main as main
-from app.content import INTERVIEW_QUESTIONS, LESSON_CONTENT
+from app.content import COURSE_PROBLEMS, INTERVIEW_QUESTIONS, LESSON_CONTENT
+from app.content._build import DIFFICULTIES
 from app.main import create_app
 
 
@@ -157,7 +158,7 @@ def test_curriculum_lessons_are_complete_and_ids_are_unique():
                 assert lesson["minutes"] > 0
                 lesson_ids.append(lesson["id"])
     assert len(lesson_ids) == len(set(lesson_ids))
-    assert len(lesson_ids) == 125
+    assert len(lesson_ids) == 151
 
 
 def test_every_lesson_has_a_tutorial_and_a_valid_quiz():
@@ -196,14 +197,14 @@ def test_course_interview_endpoint_groups_questions_by_lesson(tmp_path):
         assert response.status_code == 200
         body = response.json()
         assert body["course_title"] == "PostgreSQL and SQL"
-        assert len(body["lessons"]) == 14
+        assert len(body["lessons"]) == 16
         assert all(len(lesson["questions"]) >= 2 for lesson in body["lessons"])
         assert client.get("/api/courses/not-a-course/interview").status_code == 404
 
         for course_id, title, lessons in [
-            ("backend", "Server-Side Fundamentals", 8),
-            ("mongodb", "MongoDB and NoSQL", 9),
-            ("system-design", "System Design", 13),
+            ("backend", "Server-Side Fundamentals", 11),
+            ("mongodb", "MongoDB and NoSQL", 11),
+            ("system-design", "System Design", 16),
         ]:
             body = client.get(f"/api/courses/{course_id}/interview").json()
             assert body["course_title"] == title
@@ -285,3 +286,62 @@ def test_chat_uses_the_configured_openai_compatible_provider(tmp_path, monkeypat
         )
     assert response.status_code == 200
     assert response.json() == {"reply": "Try a small example."}
+
+
+def _all_lesson_ids() -> set[str]:
+    return {
+        lesson["id"]
+        for course in main.COURSES
+        for module in course["modules"]
+        for lesson in module["lessons"]
+    }
+
+
+def test_interview_problems_are_complete_and_ids_are_unique():
+    lesson_ids = _all_lesson_ids()
+    problem_ids = [item["id"] for problems in COURSE_PROBLEMS.values() for item in problems]
+    assert len(problem_ids) == len(set(problem_ids))
+    # Solved problems share the progress table with lessons, so ids must not collide.
+    assert not set(problem_ids) & lesson_ids
+    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 46, "system-design": 19}
+
+    for item in (item for problems in COURSE_PROBLEMS.values() for item in problems):
+        assert item["title"] and item["category"] and item["prompt"], item["id"]
+        assert item["difficulty"] in DIFFICULTIES, item["id"]
+        assert item["hints"], item["id"]
+        assert len(item["solution"]) >= 3, item["id"]
+        for section in item["solution"]:
+            assert section["heading"] and section["text"], item["id"]
+        assert item["lessons"] and set(item["lessons"]) <= lesson_ids, item["id"]
+
+
+def test_interview_problem_solutions_run():
+    """Every Python solution and sketch runs, and its asserts (the problem's tests) pass."""
+    for item in (item for problems in COURSE_PROBLEMS.values() for item in problems):
+        for section in item["solution"]:
+            if section.get("language") == "python" and "code" in section:
+                exec(compile(section["code"], f"<{item['id']}>", "exec"), {"__name__": "__main__"})
+
+
+def test_problems_endpoint_and_problem_progress(tmp_path):
+    with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
+        counts = {course["id"]: course["problem_count"] for course in client.get("/api/courses").json()}
+        assert counts["dsa"] == 46 and counts["system-design"] == 19 and counts["python"] == 0
+
+        body = client.get("/api/courses/dsa/problems").json()
+        assert body["course_title"] == "Data Structures and Algorithms with Python"
+        assert body["problems"][0]["id"] == "two-sum"
+        assert client.get("/api/courses/python/problems").json()["problems"] == []
+        assert client.get("/api/courses/not-a-course/problems").status_code == 404
+
+        assert client.put("/api/progress/two-sum", json={"completed": True}).status_code == 200
+        assert client.get("/api/progress").json() == {"two-sum": True}
+
+
+def test_lessons_link_to_the_problems_that_practise_them(tmp_path):
+    with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
+        hashing = client.get("/api/lessons/dsa-hashing").json()
+        assert {"id": "two-sum", "title": "Two Sum", "difficulty": "Easy", "course_id": "dsa"} in hashing["problems"]
+        rate_limiting = client.get("/api/lessons/sd-rate-limiting").json()
+        assert any(item["id"] == "design-rate-limiter" for item in rate_limiting["problems"])
+        assert client.get("/api/lessons/python-setup").json()["problems"] == []

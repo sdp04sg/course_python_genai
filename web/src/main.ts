@@ -18,6 +18,7 @@ interface Course {
   subtitle: string
   level: string
   modules: Module[]
+  problem_count: number
 }
 
 interface ChatMessage {
@@ -54,12 +55,39 @@ interface LessonContent {
   solution_language: string
   quiz: QuizQuestion[]
   interview: InterviewQuestion[]
+  problems: ProblemSummary[]
 }
 
 interface CourseInterview {
   course_id: string
   course_title: string
   lessons: { lesson_id: string; lesson_title: string; module_title: string; questions: InterviewQuestion[] }[]
+}
+
+interface ProblemSummary {
+  id: string
+  title: string
+  difficulty: string
+  course_id: string
+}
+
+interface Problem {
+  id: string
+  title: string
+  difficulty: string
+  category: string
+  tags: string[]
+  prompt: string
+  examples?: string
+  hints: string[]
+  solution: LessonSection[]
+  lessons: string[]
+}
+
+interface CourseProblems {
+  course_id: string
+  course_title: string
+  problems: Problem[]
 }
 
 interface LessonRef {
@@ -89,6 +117,16 @@ let interviewLoadError = ''
 const interviewCache = new Map<string, CourseInterview>()
 const openAnswers = new Set<string>()
 
+let openProblemsCourseId: string | null = null
+let focusProblemId: string | null = null
+let problemsLoadError = ''
+let difficultyFilter = 'All'
+const problemsCache = new Map<string, CourseProblems>()
+const openProblems = new Set<string>()
+const hintsShown = new Map<string, number>()
+const visibleProblemSolutions = new Set<string>()
+const DIFFICULTIES = ['Easy', 'Medium', 'Hard']
+
 const escapeHtml = (value: string): string =>
   value.replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = {
@@ -107,10 +145,46 @@ const formatInline = (text: string): string =>
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
 
+/** Renders one block of text: lines starting with "- " or "1. " become list items, other lines a paragraph. */
+const formatBlock = (block: string): string => {
+  let html = ''
+  let paragraph: string[] = []
+  let items: string[] = []
+  let listTag: 'ul' | 'ol' | null = null
+  const flushParagraph = (): void => {
+    if (paragraph.length) html += `<p>${formatInline(paragraph.join(' '))}</p>`
+    paragraph = []
+  }
+  const flushList = (): void => {
+    if (listTag) html += `<${listTag}>${items.map((item) => `<li>${formatInline(item)}</li>`).join('')}</${listTag}>`
+    items = []
+    listTag = null
+  }
+  for (const rawLine of block.split('\n')) {
+    const line = rawLine.trim()
+    const bullet = /^[-•]\s+(.+)$/.exec(line)
+    const numbered = /^\d+[.)]\s+(.+)$/.exec(line)
+    const item = bullet ?? numbered
+    if (item) {
+      const tag = bullet ? 'ul' : 'ol'
+      flushParagraph()
+      if (listTag !== tag) flushList()
+      listTag = tag
+      items.push(item[1])
+    } else if (line) {
+      flushList()
+      paragraph.push(line)
+    }
+  }
+  flushParagraph()
+  flushList()
+  return html
+}
+
 const formatText = (text: string): string =>
   text
     .split(/\n{2,}/)
-    .map((paragraph) => `<p>${formatInline(paragraph.trim())}</p>`)
+    .map((block) => formatBlock(block))
     .join('')
 
 const renderCode = (code: string, language: string): string => `
@@ -121,6 +195,11 @@ const renderCode = (code: string, language: string): string => `
 
 const lessonHref = (lessonId: string): string => `#/lesson/${encodeURIComponent(lessonId)}`
 const interviewHref = (courseId: string): string => `#/interview/${encodeURIComponent(courseId)}`
+const problemsHref = (courseId: string, problemId?: string): string =>
+  `#/problems/${encodeURIComponent(courseId)}${problemId ? `/${encodeURIComponent(problemId)}` : ''}`
+
+const difficultyBadge = (difficulty: string): string =>
+  `<span class="difficulty ${escapeHtml(difficulty.toLowerCase())}">${escapeHtml(difficulty)}</span>`
 
 /** One interview question; the model answer and practical use are revealed on click. */
 const renderInterviewItem = (key: string, item: InterviewQuestion): string => `
@@ -271,7 +350,19 @@ const renderLessonBody = (ref: LessonRef): string => {
       <div class="block-heading"><h3>Interview questions</h3><a href="${interviewHref(ref.course.id)}">All ${escapeHtml(ref.course.title)} questions →</a></div>
       <p class="interview-intro">Answer out loud first, then open each question to compare with a model answer and see where it's used in practice.</p>
       ${content.interview.map((item, index) => renderInterviewItem(`${ref.lesson.id}:${index}`, item)).join('')}
-    </section>`
+    </section>
+    ${content.problems.length ? `
+    <section class="lesson-block related-problems">
+      <h3>Practise with interview problems</h3>
+      <p class="interview-intro">These interview problems use what this lesson teaches. Each one has hints and a full worked answer.</p>
+      <ul class="problem-links">
+        ${content.problems
+          .map(
+            (item) => `<li><a href="${problemsHref(item.course_id, item.id)}">${escapeHtml(item.title)}</a>${difficultyBadge(item.difficulty)}${progress[item.id] ? '<span class="solved-mark">✓ Solved</span>' : ''}</li>`,
+          )
+          .join('')}
+      </ul>
+    </section>` : ''}`
 }
 
 const renderLessonView = (ref: LessonRef): string => {
@@ -335,10 +426,100 @@ const renderInterviewPage = (course: Course): string => {
       <p class="eyebrow">INTERVIEW PREP${total ? ` · ${total} QUESTIONS` : ''}</p>
       <h2 class="lesson-title">${escapeHtml(course.title)}</h2>
       <p class="lesson-summary">Practise explaining each answer out loud, then open the question to compare with a model answer and see where the idea is used in real systems.</p>
+      ${course.problem_count ? `<p class="problems-crosslink"><a href="${problemsHref(course.id)}">Hands-on problem solving: ${course.problem_count} interview problems with worked answers →</a></p>` : ''}
       <div class="interview-toolbar">
         <button type="button" class="secondary-button" data-answers="show">Show all answers</button>
         <button type="button" class="secondary-button" data-answers="hide">Hide all answers</button>
       </div>
+      ${body}
+    </article>`
+}
+
+const lessonTitle = (lessonId: string): string =>
+  lessonRefs().find((ref) => ref.lesson.id === lessonId)?.lesson.title ?? lessonId
+
+/** One interview problem: the question is visible; hints and the worked answer are revealed on demand. */
+const renderProblem = (item: Problem, number: number): string => {
+  const shown = hintsShown.get(item.id) ?? 0
+  const solutionShown = visibleProblemSolutions.has(item.id)
+  const solved = progress[item.id] === true
+  const hints = item.hints
+    .slice(0, shown)
+    .map((hint, index) => `<li><span class="hint-number">Hint ${index + 1}</span>${formatInline(hint)}</li>`)
+    .join('')
+  const solution = item.solution
+    .map(
+      (section) => `
+        <div class="solution-section">
+          <h4>${escapeHtml(section.heading)}</h4>
+          ${formatText(section.text)}
+          ${section.code ? renderCode(section.code, section.language ?? 'python') : ''}
+        </div>`,
+    )
+    .join('')
+  return `
+    <details class="problem-item ${solved ? 'solved' : ''}" id="problem-${escapeHtml(item.id)}" data-problem-key="${escapeHtml(item.id)}" ${openProblems.has(item.id) ? 'open' : ''}>
+      <summary>
+        <span class="problem-number">${number}</span>
+        <span class="problem-heading"><span class="problem-title">${escapeHtml(item.title)}</span><span class="problem-meta">${difficultyBadge(item.difficulty)}${item.tags.map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`).join('')}</span></span>
+        ${solved ? '<span class="solved-mark">✓ Solved</span>' : ''}
+        <span class="iq-toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="problem-body">
+        ${formatText(item.prompt)}
+        ${item.examples ? renderCode(item.examples, 'example') : ''}
+        ${hints ? `<ul class="hint-list">${hints}</ul>` : ''}
+        <div class="problem-actions">
+          ${shown < item.hints.length ? `<button type="button" class="secondary-button" data-hint="${escapeHtml(item.id)}">Show hint ${shown + 1} of ${item.hints.length}</button>` : ''}
+          <button type="button" class="secondary-button" data-problem-solution="${escapeHtml(item.id)}">${solutionShown ? 'Hide answer' : 'Show answer'}</button>
+          <button type="button" class="primary-button problem-solved ${solved ? 'is-complete' : ''}" data-problem-solved="${escapeHtml(item.id)}">${solved ? '✓ Solved' : 'Mark solved'}</button>
+        </div>
+        ${solutionShown ? `<div class="problem-solution">${solution}</div>` : ''}
+        <p class="problem-lessons">Learn it first: ${item.lessons.map((lessonId) => `<a href="${lessonHref(lessonId)}">${escapeHtml(lessonTitle(lessonId))}</a>`).join(' · ')}</p>
+      </div>
+    </details>`
+}
+
+const renderProblemsPage = (course: Course): string => {
+  const data = problemsCache.get(course.id)
+  let body: string
+  let summary = ''
+  if (!data) {
+    body = problemsLoadError
+      ? `<p class="lesson-status error">${escapeHtml(problemsLoadError)}</p>`
+      : '<p class="lesson-status">Loading interview problems…</p>'
+  } else {
+    const solvedCount = data.problems.filter((item) => progress[item.id]).length
+    summary = ` · ${data.problems.length} PROBLEMS · ${solvedCount} SOLVED`
+    const visible = data.problems.filter((item) => difficultyFilter === 'All' || item.difficulty === difficultyFilter)
+    const categories = [...new Set(visible.map((item) => item.category))]
+    const numbers = new Map(data.problems.map((item, index) => [item.id, index + 1]))
+    const filters = ['All', ...DIFFICULTIES]
+      .map((level) => {
+        const count = level === 'All' ? data.problems.length : data.problems.filter((item) => item.difficulty === level).length
+        return `<button type="button" class="filter-button ${difficultyFilter === level ? 'active' : ''}" data-difficulty="${level}">${level} <span>${count}</span></button>`
+      })
+      .join('')
+    body = `
+      <div class="problem-filters" role="group" aria-label="Filter by difficulty">${filters}</div>
+      ${categories
+        .map(
+          (category) => `
+            <section class="lesson-block problem-category">
+              <p class="eyebrow">${escapeHtml(category.toUpperCase())}</p>
+              ${visible.filter((item) => item.category === category).map((item) => renderProblem(item, numbers.get(item.id) ?? 0)).join('')}
+            </section>`,
+        )
+        .join('')}`
+  }
+
+  return `
+    <article class="lesson-view problems-page">
+      <a class="back-link" href="#">← ${escapeHtml(course.title)}</a>
+      <p class="eyebrow">PROBLEM SOLVING${summary}</p>
+      <h2 class="lesson-title">${escapeHtml(course.title)} interview problems</h2>
+      <p class="lesson-summary">Work each problem the way you would in an interview: restate it, try an approach, and talk through the trade-offs. Use the hints one at a time if you get stuck, then compare your answer with the worked solution.</p>
+      <p class="problems-crosslink"><a href="${interviewHref(course.id)}">Concept questions and answers for this course →</a></p>
       ${body}
     </article>`
 }
@@ -385,7 +566,7 @@ const renderCourse = (course: Course): string => {
   const courseTotal = courseProgress(course)
   return `
     <div class="course-heading">
-      <div><p class="eyebrow">${escapeHtml(course.level.toUpperCase())} · ${courseTotal.done}/${courseTotal.total} COMPLETE</p><h2>${escapeHtml(course.title)}</h2><p class="course-subtitle">${escapeHtml(course.subtitle)}</p><a class="interview-link" href="${interviewHref(course.id)}">Interview prep: questions and answers →</a></div>
+      <div><p class="eyebrow">${escapeHtml(course.level.toUpperCase())} · ${courseTotal.done}/${courseTotal.total} COMPLETE</p><h2>${escapeHtml(course.title)}</h2><p class="course-subtitle">${escapeHtml(course.subtitle)}</p><div class="course-links"><a class="interview-link" href="${interviewHref(course.id)}">Interview prep: questions and answers →</a>${course.problem_count ? `<a class="interview-link" href="${problemsHref(course.id)}">Problem solving: ${course.problem_count} interview problems →</a>` : ''}</div></div>
       <div class="course-progress-label">${courseTotal.total ? Math.round((courseTotal.done / courseTotal.total) * 100) : 0}%<span>complete</span></div>
     </div>
     ${renderLessons(course)}`
@@ -417,12 +598,15 @@ const render = (): void => {
   const draft = document.querySelector<HTMLTextAreaElement>('#chat-input')?.value ?? ''
   const openRef = openLessonId ? lessonRefs().find((ref) => ref.lesson.id === openLessonId) : undefined
   const interviewCourse = openInterviewCourseId ? courses.find((course) => course.id === openInterviewCourseId) : undefined
-  const reading = Boolean(openRef || interviewCourse)
+  const problemsCourse = openProblemsCourseId ? courses.find((course) => course.id === openProblemsCourseId) : undefined
+  const reading = Boolean(openRef || interviewCourse || problemsCourse)
   const mainContent = openRef
     ? renderLessonView(openRef)
     : interviewCourse
       ? renderInterviewPage(interviewCourse)
-      : renderCourse(selectedCourse)
+      : problemsCourse
+        ? renderProblemsPage(problemsCourse)
+        : renderCourse(selectedCourse)
 
   app.innerHTML = `
     <div class="layout">
@@ -516,6 +700,45 @@ const attachHandlers = (): void => {
     })
   })
 
+  document.querySelectorAll<HTMLButtonElement>('[data-difficulty]').forEach((button) => {
+    button.addEventListener('click', () => {
+      difficultyFilter = button.dataset.difficulty ?? 'All'
+      render()
+    })
+  })
+
+  document.querySelectorAll<HTMLDetailsElement>('[data-problem-key]').forEach((item) => {
+    item.addEventListener('toggle', () => {
+      const key = item.dataset.problemKey ?? ''
+      if (item.open) openProblems.add(key)
+      else openProblems.delete(key)
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-hint]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.hint ?? ''
+      hintsShown.set(id, (hintsShown.get(id) ?? 0) + 1)
+      render()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-problem-solution]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.problemSolution ?? ''
+      if (visibleProblemSolutions.has(id)) visibleProblemSolutions.delete(id)
+      else visibleProblemSolutions.add(id)
+      render()
+    })
+  })
+
+  document.querySelectorAll<HTMLButtonElement>('[data-problem-solved]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.problemSolved
+      if (id) void updateProgress(id, !progress[id])
+    })
+  })
+
   document.querySelectorAll<HTMLButtonElement>('.copy-code').forEach((button) => {
     button.addEventListener('click', () => {
       const code = button.closest('.code-block')?.querySelector('code')?.textContent ?? ''
@@ -538,7 +761,9 @@ const attachHandlers = (): void => {
 }
 
 const updateProgress = async (lessonId: string, completed: boolean): Promise<void> => {
-  const button = document.querySelector<HTMLButtonElement>(`[data-lesson="${CSS.escape(lessonId)}"]`)
+  const button = document.querySelector<HTMLButtonElement>(
+    `[data-lesson="${CSS.escape(lessonId)}"], [data-problem-solved="${CSS.escape(lessonId)}"]`,
+  )
   if (button) button.disabled = true
   try {
     const response = await fetch(`/api/progress/${encodeURIComponent(lessonId)}`, {
@@ -605,9 +830,35 @@ const loadInterview = async (courseId: string): Promise<void> => {
   if (openInterviewCourseId === courseId) render()
 }
 
-const routeFromHash = (): { kind: 'lesson' | 'interview'; id: string } | null => {
-  const match = /^#\/(lesson|interview)\/([^/]+)$/.exec(window.location.hash)
-  return match ? { kind: match[1] as 'lesson' | 'interview', id: decodeURIComponent(match[2]) } : null
+const loadProblems = async (courseId: string): Promise<void> => {
+  if (!problemsCache.has(courseId)) {
+    problemsLoadError = ''
+    try {
+      const response = await fetch(`/api/courses/${encodeURIComponent(courseId)}/problems`)
+      if (!response.ok) throw new Error(`Could not load the interview problems (${response.status}).`)
+      problemsCache.set(courseId, (await response.json()) as CourseProblems)
+    } catch (error) {
+      problemsLoadError = error instanceof Error ? error.message : 'Could not load the interview problems.'
+    }
+  }
+  if (openProblemsCourseId !== courseId) return
+  render()
+  if (focusProblemId) {
+    document.getElementById(`problem-${focusProblemId}`)?.scrollIntoView({ block: 'start' })
+    focusProblemId = null
+  }
+}
+
+type RouteKind = 'lesson' | 'interview' | 'problems'
+
+const routeFromHash = (): { kind: RouteKind; id: string; itemId?: string } | null => {
+  const match = /^#\/(lesson|interview|problems)\/([^/]+)(?:\/([^/]+))?$/.exec(window.location.hash)
+  if (!match || (match[3] && match[1] !== 'problems')) return null
+  return {
+    kind: match[1] as RouteKind,
+    id: decodeURIComponent(match[2]),
+    itemId: match[3] ? decodeURIComponent(match[3]) : undefined,
+  }
 }
 
 /** Shows the lesson or interview page named in the URL hash, or the course overview. */
@@ -616,12 +867,19 @@ const showRoute = (): void => {
   const route = routeFromHash()
   const ref = route?.kind === 'lesson' ? lessonRefs().find((item) => item.lesson.id === route.id) : undefined
   const interviewCourse = route?.kind === 'interview' ? courses.find((course) => course.id === route.id) : undefined
+  const problemsCourse = route?.kind === 'problems' ? courses.find((course) => course.id === route.id) : undefined
   openLessonId = ref ? ref.lesson.id : null
   openInterviewCourseId = interviewCourse ? interviewCourse.id : null
+  if (problemsCourse && problemsCourse.id !== openProblemsCourseId) difficultyFilter = 'All'
+  openProblemsCourseId = problemsCourse ? problemsCourse.id : null
+  focusProblemId = problemsCourse && route?.itemId ? route.itemId : null
+  if (focusProblemId) openProblems.add(focusProblemId)
   lessonLoadError = ''
   interviewLoadError = ''
+  problemsLoadError = ''
   if (ref) selectedCourseId = ref.course.id
   if (interviewCourse) selectedCourseId = interviewCourse.id
+  if (problemsCourse) selectedCourseId = problemsCourse.id
   render()
   if (ref) {
     window.scrollTo({ top: 0 })
@@ -629,6 +887,10 @@ const showRoute = (): void => {
   } else if (interviewCourse) {
     window.scrollTo({ top: 0 })
     void loadInterview(interviewCourse.id)
+  } else if (problemsCourse) {
+    if (focusProblemId) difficultyFilter = 'All'
+    window.scrollTo({ top: 0 })
+    void loadProblems(problemsCourse.id)
   } else if (previousLessonId) {
     document.querySelector(`[data-lesson="${CSS.escape(previousLessonId)}"]`)?.scrollIntoView({ block: 'center' })
   }

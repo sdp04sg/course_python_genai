@@ -1544,4 +1544,394 @@ CONTENT = {
                      "It makes sending idempotent, which matters on flaky mobile networks."),
         ],
     ),
+    "sd-object-storage": lesson(
+        "Files such as images, videos, backups and logs don't belong in your database or on your app servers' disks. Object storage (Amazon S3, Google Cloud Storage, Azure Blob Storage and compatible services) stores them durably and cheaply, and a CDN delivers them quickly worldwide.",
+        [
+            section(
+                "What object storage is",
+                "An object store is a flat key-value store for blobs. A bucket holds objects addressed by key, such as `photos/2026/12/abc.jpg`, each with some metadata. It's extremely durable (it replicates across devices and zones), has effectively unlimited capacity, and is reached over HTTP. The trade-offs: objects are written whole (no editing in place), each request takes tens of milliseconds, and listing by prefix is slow at scale, so keep your own index of objects in a database.\n\n"
+                "- **Storage classes**: infrequent-access and archive tiers cost less to store but more to read.\n"
+                "- **Lifecycle rules** move old objects to cheaper tiers, or delete them, automatically.\n"
+                "- **Versioning** keeps old versions, protecting against accidental overwrites and deletes.",
+                r'''
+                CREATE TABLE photos (
+                    id uuid PRIMARY KEY,
+                    owner_id bigint NOT NULL,
+                    object_key text NOT NULL UNIQUE,          -- where the bytes live in the bucket
+                    content_type text NOT NULL,
+                    size_bytes bigint,
+                    status text NOT NULL DEFAULT 'pending',   -- pending -> uploaded -> processed
+                    created_at timestamptz NOT NULL DEFAULT now()
+                );
+                ''',
+                "sql",
+            ),
+            section(
+                "Direct uploads with presigned URLs",
+                "Streaming large uploads through your API servers wastes their bandwidth and memory. Instead, the API checks the user's permissions, creates a metadata row and returns a *presigned URL*: a short-lived URL, signed with your credentials, that lets the client PUT one specific object straight to storage. An event from the bucket (or a confirmation call from the client) then starts processing.",
+                r'''
+                # pip install boto3   (works with S3 and S3-compatible stores such as MinIO or Cloudflare R2)
+                import uuid
+
+                import boto3
+
+                s3 = boto3.client("s3")
+                BUCKET = "photos-prod"
+
+
+                def start_upload(owner_id: int, content_type: str) -> dict:
+                    if content_type not in {"image/jpeg", "image/png", "image/webp"}:
+                        raise ValueError("unsupported file type")
+                    photo_id = uuid.uuid4()
+                    key = f"originals/{owner_id}/{photo_id}"
+                    url = s3.generate_presigned_url(
+                        "put_object",
+                        Params={"Bucket": BUCKET, "Key": key, "ContentType": content_type},
+                        ExpiresIn=600,                          # valid for 10 minutes
+                    )
+                    # INSERT INTO photos (id, owner_id, object_key, content_type) VALUES (...)
+                    return {"photo_id": str(photo_id), "upload_url": url}
+                ''',
+            ),
+            section(
+                "Processing, and delivery through a CDN",
+                "When an upload completes, the bucket sends an event to a queue. Workers create thumbnails and other sizes, write them under new keys, and mark the record as processed. Serve files through a CDN in front of the bucket, so edge caches near users absorb most reads. Use versioned or content-addressed keys (`.../abc.v2.webp`) so that you can cache them for a year with `Cache-Control: public, max-age=31536000, immutable`, and keep private files private with short-lived signed URLs.",
+                r'''
+                client --(1) POST /uploads --> API --> metadata DB (status: pending)
+                       <--(2) presigned URL --
+                client --(3) PUT bytes ----------------> object storage (originals/)
+                                                bucket event --> queue --> thumbnail workers
+                                                         --> object storage (thumbs/) + DB (status: processed)
+                viewer --> CDN edge (most requests are cache hits) --> origin: object storage
+                ''',
+                "text",
+            ),
+        ],
+        [
+            "Keep files in object storage, and only their keys and metadata in the database.",
+            "Presigned URLs let clients upload and download directly, without sending bytes through your API.",
+            "Process uploads asynchronously, triggered by bucket events.",
+            "Serve through a CDN, with long cache lifetimes on immutable, versioned keys.",
+            "Use lifecycle rules and storage classes to control cost.",
+        ],
+        r'''
+        import hashlib
+        import hmac
+        import uuid
+        from urllib.parse import parse_qs, urlencode, urlsplit
+
+        SECRET = b"storage-signing-key"        # held by the API and the storage service, never the client
+        photos: dict[str, dict] = {}            # stands in for the metadata table
+        bucket: dict[str, bytes] = {}           # stands in for object storage
+
+
+        def sign(method: str, key: str, expires: int) -> str:
+            return hmac.new(SECRET, f"{method}\n{key}\n{expires}".encode(), hashlib.sha256).hexdigest()
+
+
+        def presign(method: str, key: str, expires_in: int, now: float) -> str:
+            """How a presigned URL works: the signature covers the method, the key and the expiry."""
+            expires = int(now + expires_in)
+            query = urlencode({"expires": expires, "signature": sign(method, key, expires)})
+            return f"https://storage.example.com/{key}?{query}"
+
+
+        def storage_put(url: str, body: bytes, now: float) -> int:
+            """What the object store does: check the signature and expiry, then store the bytes."""
+            parts = urlsplit(url)
+            key = parts.path.lstrip("/")
+            query = {name: values[0] for name, values in parse_qs(parts.query).items()}
+            if not hmac.compare_digest(sign("PUT", key, int(query["expires"])), query["signature"]):
+                return 403                       # tampered with
+            if now > int(query["expires"]):
+                return 403                       # expired
+            bucket[key] = body
+            return 200
+
+
+        def start_upload(owner_id: int, content_type: str, now: float) -> dict:
+            if content_type not in {"image/jpeg", "image/png"}:
+                raise ValueError("unsupported file type")
+            photo_id = str(uuid.uuid4())
+            key = f"originals/{owner_id}/{photo_id}"
+            photos[photo_id] = {"owner_id": owner_id, "key": key, "status": "pending"}
+            return {"photo_id": photo_id, "upload_url": presign("PUT", key, expires_in=600, now=now)}
+
+
+        def on_uploaded(photo_id: str) -> None:
+            """Triggered by the bucket event: make a thumbnail and mark the photo as processed."""
+            photo = photos[photo_id]
+            bucket[photo["key"].replace("originals/", "thumbs/")] = bucket[photo["key"]][:10]   # pretend to resize
+            photo["status"] = "processed"
+
+
+        upload = start_upload(owner_id=7, content_type="image/jpeg", now=1_000)
+        assert storage_put(upload["upload_url"], b"\xff\xd8 fake jpeg bytes", now=1_100) == 200
+        on_uploaded(upload["photo_id"])
+        assert photos[upload["photo_id"]]["status"] == "processed"
+        assert storage_put(upload["upload_url"], b"late", now=2_000) == 403           # expired
+        tampered = upload["upload_url"].replace("originals/7", "originals/8")
+        assert storage_put(tampered, b"evil", now=1_100) == 403                       # the key is signed
+        print("all checks passed")
+        ''',
+        [
+            question("Why upload files with presigned URLs instead of through your API servers?",
+                     ["Presigned URLs are encrypted", "Clients send bytes straight to storage, so API servers don't spend bandwidth and memory on large uploads", "HTTP requires it", "It removes the need for authentication"], 1,
+                     "The API still authorises the upload; only the heavy transfer bypasses it."),
+            question("Where should you store a photo's owner, size and processing status?",
+                     ["Only in the object's file name", "In a database row that references the object key", "In the CDN", "In the browser"], 1,
+                     "Object stores are poor at querying; a database row makes the metadata searchable and transactional."),
+            question("Which cache header suits an image stored under a key that never changes, such as one that includes a content hash?",
+                     ["Cache-Control: no-store", "Cache-Control: public, max-age=31536000, immutable", "Cache-Control: private, max-age=0", "No header at all"], 1,
+                     "If the content behind a URL never changes, browsers and CDNs can cache it for a year."),
+        ],
+    ),
+    "sd-streaming": lesson(
+        "A message queue hands each job to one worker and then forgets it. An event log such as Apache Kafka keeps an ordered, replayable history that many consumers read independently. Stream processing turns that history into live results: counts, joins and alerts, computed continuously.",
+        [
+            section(
+                "Logs, partitions and consumer groups",
+                "A topic is split into partitions. Each partition is an append-only, ordered log, and each event in it has an increasing offset. Producers choose the partition by key (for example `user_id`), so all the events for one key stay in order. Consumers in the same *group* share the partitions, each partition going to one consumer, and each group tracks its own offsets. So analytics, search indexing and billing can all read the same events at their own pace, and can replay from an older offset after fixing a bug.\n\n"
+                "- More partitions allow more parallel consumers, but ordering is only guaranteed within a partition.\n"
+                "- Events are kept for a set time (or forever, with log compaction), unlike a queue, which deletes acknowledged messages.",
+                r'''
+                topic: page_views (3 partitions, key = user_id)
+                  partition 0: [0][1][2][3][4][5] ...   <- consumer A (group: analytics)
+                  partition 1: [0][1][2][3] ...         <- consumer B (group: analytics)
+                  partition 2: [0][1][2][3][4] ...      <- consumer B (group: analytics)
+                  the 'search-indexer' group reads the same partitions with its own offsets
+                ''',
+                "text",
+            ),
+            section(
+                "Delivery semantics and exactly-once results",
+                "Consumers commit their offsets after processing. Commit too early and a crash loses events (at-most-once); commit after processing and a crash reprocesses a few (at-least-once, the usual choice). In practice, 'exactly-once' means at-least-once delivery plus idempotent or transactional processing: deduplicate by event ID, or write the results and the offsets in the same transaction.",
+                r'''
+                # pip install confluent-kafka
+                from confluent_kafka import Consumer
+
+                consumer = Consumer({
+                    "bootstrap.servers": "localhost:9092",
+                    "group.id": "analytics",
+                    "enable.auto.commit": False,          # commit only after the work is done
+                    "auto.offset.reset": "earliest",
+                })
+                consumer.subscribe(["page_views"])
+
+                while True:
+                    message = consumer.poll(1.0)
+                    if message is None or message.error():
+                        continue
+                    process(message.key(), message.value())      # must be idempotent: it may run twice
+                    consumer.commit(message=message)             # at-least-once
+                ''',
+            ),
+            section(
+                "Windows, event time and late data",
+                "Stream processors (Kafka Streams, Apache Flink, Spark Structured Streaming) aggregate over windows: tumbling windows (fixed, non-overlapping), hopping windows (overlapping) and session windows (separated by gaps in activity). Group events by the time they happened (event time), not when they arrived, and accept late events up to a *watermark*: the processor's estimate that no older events are still on their way.",
+                r'''
+                from collections import Counter, defaultdict
+
+
+                def tumbling_counts(events, window_seconds=60, allowed_lateness=30):
+                    """Count events per (window, page), dropping events that arrive too late."""
+                    counts: dict[int, Counter] = defaultdict(Counter)
+                    max_seen = dropped = 0
+                    for event in events:                        # roughly, but not exactly, in time order
+                        max_seen = max(max_seen, event["ts"])
+                        if event["ts"] < max_seen - allowed_lateness:
+                            dropped += 1                         # behind the watermark: its window is final
+                            continue
+                        window = event["ts"] // window_seconds * window_seconds
+                        counts[window][event["page"]] += 1
+                    return {window: dict(c) for window, c in sorted(counts.items())}, dropped
+                ''',
+            ),
+        ],
+        [
+            "A log keeps ordered, replayable events; a queue hands out jobs and deletes them.",
+            "Ordering is per partition, so choose a key that puts related events in the same partition.",
+            "Consumer groups split partitions between their consumers; each group has its own offsets.",
+            "At-least-once delivery plus idempotent processing gives effectively exactly-once results.",
+            "Aggregate by event time in windows, with a watermark for late events.",
+        ],
+        r'''
+        from collections import Counter, defaultdict
+
+
+        def tumbling_counts(events, window_seconds=60, allowed_lateness=30):
+            counts: dict[int, Counter] = defaultdict(Counter)
+            seen_ids: set[str] = set()
+            max_seen, dropped = 0, []
+            for event in events:
+                if event["id"] in seen_ids:
+                    continue                                  # a redelivered duplicate: idempotent
+                seen_ids.add(event["id"])
+                max_seen = max(max_seen, event["ts"])
+                if event["ts"] < max_seen - allowed_lateness:
+                    dropped.append(event["id"])               # behind the watermark
+                    continue
+                window = event["ts"] // window_seconds * window_seconds
+                counts[window][event["page"]] += 1
+            return {window: dict(c) for window, c in sorted(counts.items())}, dropped
+
+
+        events = [
+            {"id": "e1", "ts": 5, "page": "/home"},
+            {"id": "e2", "ts": 42, "page": "/pricing"},
+            {"id": "e3", "ts": 61, "page": "/home"},
+            {"id": "e2", "ts": 42, "page": "/pricing"},      # a duplicate delivery
+            {"id": "e4", "ts": 50, "page": "/home"},         # 11 s late: still accepted
+            {"id": "e5", "ts": 130, "page": "/home"},
+            {"id": "e6", "ts": 70, "page": "/docs"},         # 60 s behind: dropped
+        ]
+        counts, dropped = tumbling_counts(events)
+        assert counts == {0: {"/home": 2, "/pricing": 1}, 60: {"/home": 1}, 120: {"/home": 1}}
+        assert dropped == ["e6"]
+        print(counts, dropped)
+        ''',
+        [
+            question("In Kafka, where is message order guaranteed?",
+                     ["Across the whole topic", "Within a single partition", "Across all topics", "Nowhere"], 1,
+                     "Each partition is an ordered log; events in different partitions can be read in any interleaving."),
+            question("Two consumer groups subscribe to the same topic. What does each group receive?",
+                     ["Half of the events each", "Every event, tracked with its own offsets", "Only events the other group has finished", "Nothing until the other group commits"], 1,
+                     "Groups are independent readers of the same log; that's what makes one event stream feed many systems."),
+            question("Why aggregate by event time instead of arrival time?",
+                     ["It's faster", "Events can arrive late or out of order; event time puts them in the window in which they actually happened", "Arrival time isn't recorded", "Kafka requires it"], 1,
+                     "A phone that was offline for a minute still reports when each page view really happened."),
+        ],
+    ),
+    "sd-consensus": lesson(
+        "Some decisions must be agreed by a whole cluster: who the leader is, which configuration is current, who holds a lock. Consensus algorithms such as Raft and Paxos let a group of machines agree safely despite crashes, and systems such as etcd and ZooKeeper package them so you rarely implement one yourself.",
+        [
+            section(
+                "Why consensus is hard, and quorums",
+                "Machines crash, networks drop or delay messages, and clocks drift, so one machine can't tell whether another is dead or just slow. Consensus algorithms rely on majorities (quorums). With 2f + 1 nodes, a cluster keeps working through f failures, and any two majorities share at least one node, so two conflicting decisions can't both win.\n\n"
+                "- 3 nodes tolerate 1 failure and 5 tolerate 2, but 4 still tolerate only 1, so use odd cluster sizes.\n"
+                "- During a network partition, at most one side has a majority. The minority side stops accepting writes rather than diverging: consensus systems choose consistency over availability (CP).",
+                r'''
+                def majority(nodes: int) -> int:
+                    return nodes // 2 + 1
+
+
+                def tolerated_failures(nodes: int) -> int:
+                    return (nodes - 1) // 2
+
+
+                for n in (1, 3, 4, 5, 7):
+                    print(f"{n} nodes: majority {majority(n)}, survives {tolerated_failures(n)} failure(s)")
+                # 3 nodes: majority 2, survives 1 ... 4 nodes: majority 3, survives 1 ... 5 nodes: majority 3, survives 2
+                ''',
+            ),
+            section(
+                "How Raft works",
+                "Raft splits consensus into leader election and log replication:\n\n"
+                "1. Every node starts as a follower. If it hears no heartbeat from a leader within a randomised timeout, it becomes a candidate, increments the **term** and asks the others for votes.\n"
+                "2. A node votes once per term, and only for a candidate whose log is at least as up to date as its own. A candidate with votes from a majority becomes the leader.\n"
+                "3. Clients send writes to the leader, which appends them to its log and replicates them to the followers. Once a majority has stored an entry, it's **committed** and applied.\n"
+                "4. Terms act as logical clocks: a node that sees a higher term steps down, so a deposed leader can't keep committing writes.\n\n"
+                "etcd, Consul and CockroachDB use Raft; ZooKeeper uses a similar protocol called ZAB.",
+                r'''
+                term 4:  leader A --append entry 17--> B ok   C ok   D (slow)   E (down)
+                         3 of 5 nodes stored entry 17 -> committed -> applied -> the client gets OK
+                A crashes -> B's election timeout fires first -> term 5, B asks for votes
+                          -> C and D vote for B -> B is the new leader (3 of 5 votes, counting its own)
+                ''',
+                "text",
+            ),
+            section(
+                "Leases, locks and fencing tokens",
+                "To run a job on only one machine, or to elect a leader for your own service, take a **lease** from a consensus-backed store: an etcd lease, a ZooKeeper ephemeral node or a Kubernetes Lease object. A lease expires when its holder stops renewing it.\n\n"
+                "But a holder can pause (a long garbage-collection pause, a stalled VM) past the end of its lease, then wake up still believing it holds the lock. The fix is a **fencing token**: a number that increases every time the lock is granted. The holder sends it with each write, and the storage rejects any token lower than the highest it has already seen.",
+                r'''
+                class Storage:
+                    """Accepts writes only from the newest lock holder."""
+
+                    def __init__(self) -> None:
+                        self.highest_token = 0
+                        self.data: dict[str, str] = {}
+
+                    def write(self, key: str, value: str, token: int) -> bool:
+                        if token < self.highest_token:
+                            return False                # a stale holder whose lease was taken over
+                        self.highest_token = token
+                        self.data[key] = value
+                        return True
+                ''',
+            ),
+        ],
+        [
+            "Consensus algorithms (Raft, Paxos) let a cluster agree despite crashes, by using majority quorums.",
+            "2f + 1 nodes tolerate f failures, so use odd cluster sizes.",
+            "Raft: randomised election timeouts, terms, and entries committed once a majority stores them.",
+            "Use etcd, ZooKeeper or your database for coordination; don't build consensus yourself.",
+            "Leases expire, and fencing tokens stop a paused, stale lock holder from corrupting data.",
+        ],
+        r'''
+        class LockService:
+            """A lease-based lock, as etcd or ZooKeeper would provide it (one process here)."""
+
+            def __init__(self, lease_seconds: float):
+                self.lease_seconds = lease_seconds
+                self.holder: str | None = None
+                self.expires_at = 0.0
+                self.token = 0                               # increases with every grant
+
+            def acquire(self, client: str, now: float) -> int | None:
+                if self.holder not in (None, client) and now < self.expires_at:
+                    return None                              # held by someone else
+                self.holder, self.expires_at = client, now + self.lease_seconds
+                self.token += 1
+                return self.token
+
+            def renew(self, client: str, token: int, now: float) -> bool:
+                if self.holder == client and token == self.token and now < self.expires_at:
+                    self.expires_at = now + self.lease_seconds
+                    return True
+                return False
+
+
+        class Storage:
+            def __init__(self) -> None:
+                self.highest_token = 0
+                self.data: dict[str, str] = {}
+
+            def write(self, key: str, value: str, token: int) -> bool:
+                if token < self.highest_token:
+                    return False
+                self.highest_token = token
+                self.data[key] = value
+                return True
+
+
+        def majority(nodes: int) -> int:
+            return nodes // 2 + 1
+
+
+        assert [majority(n) for n in (3, 4, 5)] == [2, 3, 3]          # 5 nodes survive 2 failures
+
+        locks, storage = LockService(lease_seconds=10), Storage()
+        t1 = locks.acquire("worker-1", now=0)
+        assert t1 == 1 and locks.acquire("worker-2", now=5) is None   # still held
+        # worker-1 freezes (a long GC pause) and misses its renewals...
+        assert not locks.renew("worker-1", t1, now=12)                # ...its lease ended at 10
+        t2 = locks.acquire("worker-2", now=12)
+        assert t2 == 2 and storage.write("report", "from worker-2", t2)
+        assert not storage.write("report", "from worker-1", t1)       # the stale holder is fenced off
+        assert storage.data["report"] == "from worker-2"
+        print("all checks passed")
+        ''',
+        [
+            question("How many node failures can a 5-node Raft cluster tolerate while still accepting writes?",
+                     ["1", "2", "3", "4"], 1,
+                     "A majority, 3 of 5, must remain available."),
+            question("Why do Raft followers use randomised election timeouts?",
+                     ["To save power", "So that usually one node times out first and wins, instead of several splitting the vote", "To encrypt the votes", "To keep clocks in sync"], 1,
+                     "If every follower became a candidate at once, the votes would split and elections would repeat."),
+            question("A lock holder pauses for 30 seconds, its lease expires, another client takes the lock, and then the first one wakes up and writes. What prevents corruption?",
+                     ["A longer lease", "A fencing token that the storage checks", "Retrying the write", "Using UDP"], 1,
+                     "The storage has seen the newer token, so it rejects the stale holder's write."),
+        ],
+    ),
 }

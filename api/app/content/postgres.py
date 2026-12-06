@@ -971,4 +971,278 @@ CONTENT = {
         ],
         "sql",
     ),
+    "pg-views-functions": lesson(
+        "PostgreSQL can hold reusable logic: views name a query, materialized views store its result, functions package calculations, and triggers run code automatically when rows change. Used sparingly, they keep data consistent no matter which application writes to it.",
+        [
+            section(
+                "Views and materialized views",
+                "A view is a saved query that you select from like a table. It always shows current data and costs the same as running the query itself. A materialized view stores the result: it's fast to read but stale until you run `REFRESH MATERIALIZED VIEW`. Add `CONCURRENTLY`, which needs a unique index on the view, so readers aren't blocked during a refresh.",
+                r'''
+                CREATE VIEW customer_totals AS
+                SELECT c.id, c.name, count(o.id) AS orders, coalesce(sum(o.total), 0) AS spent
+                FROM customers c
+                LEFT JOIN orders o ON o.customer_id = c.id
+                GROUP BY c.id, c.name;
+
+                SELECT * FROM customer_totals WHERE spent > 100 ORDER BY spent DESC;
+
+                CREATE MATERIALIZED VIEW daily_sales AS
+                SELECT created_at::date AS day, count(*) AS orders, sum(total) AS revenue
+                FROM orders
+                GROUP BY 1;
+
+                CREATE UNIQUE INDEX ON daily_sales (day);              -- required for CONCURRENTLY
+                REFRESH MATERIALIZED VIEW CONCURRENTLY daily_sales;    -- for example every 10 minutes, from a scheduled job
+                ''',
+                "sql",
+            ),
+            section(
+                "Functions",
+                "Functions package logic inside the database. A `LANGUAGE sql` function is a parameterised query; `plpgsql` adds variables, `IF` and loops. Mark functions that don't modify data as `STABLE` (same result within one statement) or `IMMUTABLE` (same result forever for the same input), which lets the planner optimise calls to them.",
+                r'''
+                CREATE FUNCTION lifetime_value(p_customer_id bigint)
+                RETURNS numeric
+                LANGUAGE sql STABLE
+                AS $$
+                    SELECT coalesce(sum(total), 0) FROM orders WHERE customer_id = p_customer_id;
+                $$;
+
+                SELECT name, lifetime_value(id) FROM customers ORDER BY 2 DESC LIMIT 5;
+
+                CREATE FUNCTION loyalty_tier(spent numeric)
+                RETURNS text
+                LANGUAGE plpgsql IMMUTABLE
+                AS $$
+                BEGIN
+                    IF spent >= 1000 THEN RETURN 'gold';
+                    ELSIF spent >= 250 THEN RETURN 'silver';
+                    END IF;
+                    RETURN 'bronze';
+                END;
+                $$;
+                ''',
+                "sql",
+            ),
+            section(
+                "Triggers",
+                "A trigger calls a function automatically before or after an `INSERT`, `UPDATE` or `DELETE`. A `BEFORE` trigger can change the row being written (through `NEW`); `AFTER` triggers suit audit logs. Triggers are invisible from application code, so keep them small and documented, and keep business rules that need testing and visibility in the application.",
+                r'''
+                CREATE FUNCTION set_updated_at() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    NEW.updated_at := now();
+                    RETURN NEW;
+                END;
+                $$;
+
+                CREATE TRIGGER products_updated_at
+                BEFORE UPDATE ON products
+                FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+                -- An audit trail of every price change
+                CREATE TABLE price_history (
+                    product_id bigint, old_price numeric, new_price numeric,
+                    changed_at timestamptz NOT NULL DEFAULT now()
+                );
+
+                CREATE FUNCTION log_price_change() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.price IS DISTINCT FROM OLD.price THEN
+                        INSERT INTO price_history (product_id, old_price, new_price)
+                        VALUES (OLD.id, OLD.price, NEW.price);
+                    END IF;
+                    RETURN NEW;
+                END;
+                $$;
+
+                CREATE TRIGGER products_price_audit
+                AFTER UPDATE OF price ON products
+                FOR EACH ROW EXECUTE FUNCTION log_price_change();
+                ''',
+                "sql",
+            ),
+        ],
+        [
+            "A view is a named query: it adds no storage and no speed.",
+            "A materialized view stores results; refresh it on a schedule, `CONCURRENTLY` with a unique index.",
+            "Mark read-only functions `STABLE` or `IMMUTABLE`.",
+            "`BEFORE` triggers modify `NEW`; `AFTER` triggers suit audit logs.",
+            "Keep triggers small and documented, because application code can't see them.",
+        ],
+        r'''
+        -- Tables for the exercise
+        CREATE TABLE customers (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            name text NOT NULL,
+            updated_at timestamptz NOT NULL DEFAULT now()
+        );
+        CREATE TABLE orders (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            customer_id bigint NOT NULL REFERENCES customers (id),
+            total numeric(10, 2) NOT NULL CHECK (total >= 0),
+            created_at timestamptz NOT NULL DEFAULT now()
+        );
+
+        -- 1. A view of order totals per customer
+        CREATE VIEW customer_totals AS
+        SELECT c.id, c.name, count(o.id) AS orders, coalesce(sum(o.total), 0) AS spent
+        FROM customers c LEFT JOIN orders o ON o.customer_id = c.id
+        GROUP BY c.id, c.name;
+
+        -- 2. A materialized daily sales report, refreshed without blocking readers
+        CREATE MATERIALIZED VIEW daily_sales AS
+        SELECT created_at::date AS day, count(*) AS orders, sum(total) AS revenue
+        FROM orders GROUP BY 1;
+        CREATE UNIQUE INDEX daily_sales_day ON daily_sales (day);
+
+        -- 3. Lifetime value as a function
+        CREATE FUNCTION lifetime_value(p_customer_id bigint) RETURNS numeric
+        LANGUAGE sql STABLE AS $$
+            SELECT coalesce(sum(total), 0) FROM orders WHERE customer_id = p_customer_id;
+        $$;
+
+        -- 4. Keep updated_at current on every update
+        CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            NEW.updated_at := now();
+            RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER customers_updated_at BEFORE UPDATE ON customers
+        FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+        -- Try it
+        INSERT INTO customers (name) VALUES ('Ada'), ('Alan');
+        INSERT INTO orders (customer_id, total) VALUES (1, 120.00), (1, 30.50), (2, 99.99);
+        REFRESH MATERIALIZED VIEW CONCURRENTLY daily_sales;
+        SELECT * FROM customer_totals ORDER BY spent DESC;
+        SELECT * FROM daily_sales;
+        SELECT lifetime_value(1);                               -- 150.50
+        UPDATE customers SET name = 'Ada Lovelace' WHERE id = 1;
+        SELECT name, updated_at FROM customers WHERE id = 1;    -- updated_at has moved forward
+        ''',
+        [
+            question("What does a plain (non-materialized) view store?",
+                     ["A copy of the query's results", "Only the query definition", "An index", "A cached plan plus results"], 1,
+                     "Each query against a view runs the underlying query again, so results are always current."),
+            question("A dashboard query takes 20 seconds, and its data may be up to 10 minutes old. What fits best?",
+                     ["A view", "A materialized view refreshed every 10 minutes", "A trigger on every insert", "A bigger LIMIT"], 1,
+                     "The expensive query runs once per refresh, and dashboards read the stored result instantly."),
+            question("In a `BEFORE UPDATE ... FOR EACH ROW` trigger, how do you change the row being written?",
+                     ["Run another UPDATE", "Modify `NEW` and return it", "Modify `OLD`", "Return NULL"], 1,
+                     "`NEW` is the row about to be written; returning it, modified, changes what's stored. (Returning NULL skips the row.)"),
+        ],
+        solution_language="sql",
+    ),
+    "pg-full-text": lesson(
+        "`LIKE '%word%'` can't use a normal index and doesn't understand language. PostgreSQL's full-text search turns text into normalised words (lexemes) that you can index and rank, and the `pg_trgm` extension adds fuzzy matching for typos.",
+        [
+            section(
+                "tsvector, tsquery and matching",
+                "`to_tsvector('english', text)` splits text into lexemes: lowercased, stemmed (so 'running' becomes 'run') and without stop words such as 'the'. `websearch_to_tsquery` turns what a user typed, including quoted phrases, `or` and `-exclusions`, into a `tsquery`, and `@@` tests for a match.",
+                r'''
+                SELECT to_tsvector('english', 'The runners were running quickly');
+                -- 'quick':5 'run':4 'runner':2
+
+                SELECT to_tsvector('english', 'PostgreSQL makes searching fast')
+                       @@ websearch_to_tsquery('english', 'search postgresql');     -- true
+
+                SELECT websearch_to_tsquery('english', '"connection pool" -mysql');
+                -- 'connect' <-> 'pool' & !'mysql'
+                ''',
+                "sql",
+            ),
+            section(
+                "Index, weight and rank",
+                "Store the vector in a generated column so it stays in sync with the text, and index it with GIN. `setweight` marks title words as more important (A) than body words (D); `ts_rank` orders results by relevance, and `ts_headline` returns a snippet with the matching words highlighted.",
+                r'''
+                ALTER TABLE articles ADD COLUMN search tsvector GENERATED ALWAYS AS (
+                    setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+                    setweight(to_tsvector('english', coalesce(body, '')), 'D')
+                ) STORED;
+
+                CREATE INDEX articles_search_idx ON articles USING gin (search);
+
+                SELECT id, title,
+                       ts_rank(search, query) AS rank,
+                       ts_headline('english', body, query, 'MaxWords=20, MinWords=5') AS snippet
+                FROM articles, websearch_to_tsquery('english', 'docker volumes') AS query
+                WHERE search @@ query
+                ORDER BY rank DESC
+                LIMIT 10;
+                ''',
+                "sql",
+            ),
+            section(
+                "Fuzzy matching with trigrams",
+                "Full-text search matches whole words, so a typo such as 'kubernets' finds nothing. The `pg_trgm` extension compares strings by their three-letter chunks: `similarity()` scores how alike two strings are, `%` filters by a similarity threshold (0.3 by default), and a GIN trigram index also speeds up `ILIKE '%term%'`.",
+                r'''
+                CREATE EXTENSION IF NOT EXISTS pg_trgm;
+                CREATE INDEX articles_title_trgm ON articles USING gin (title gin_trgm_ops);
+
+                SELECT title, similarity(title, 'kubernets basics') AS score
+                FROM articles
+                WHERE title % 'kubernets basics'               -- similar enough
+                ORDER BY score DESC
+                LIMIT 5;
+
+                SELECT title FROM articles WHERE title ILIKE '%compose%';   -- can now use the trigram index
+                ''',
+                "sql",
+            ),
+        ],
+        [
+            "`to_tsvector` normalises text into lexemes; `websearch_to_tsquery` parses user queries safely.",
+            "Keep the vector in a generated column and index it with GIN.",
+            "Weight fields with `setweight`, sort by `ts_rank` and show snippets with `ts_headline`.",
+            "Use `pg_trgm` for typos, similarity and fast `ILIKE '%...%'`.",
+            "Move to a dedicated search engine (Elasticsearch, OpenSearch) for facets, many languages or very large scale.",
+        ],
+        r'''
+        CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+        CREATE TABLE articles (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            title text NOT NULL,
+            body text NOT NULL,
+            search tsvector GENERATED ALWAYS AS (
+                setweight(to_tsvector('english', title), 'A') ||
+                setweight(to_tsvector('english', body), 'D')
+            ) STORED
+        );
+        CREATE INDEX articles_search_idx ON articles USING gin (search);
+        CREATE INDEX articles_title_trgm ON articles USING gin (title gin_trgm_ops);
+
+        INSERT INTO articles (title, body) VALUES
+          ('Docker volumes explained', 'Volumes persist container data. Named volumes are managed by Docker.'),
+          ('Kubernetes basics', 'Pods, deployments and services are the core Kubernetes objects.'),
+          ('Backing up PostgreSQL', 'Use pg_dump for logical backups and test your restores.');
+
+        -- Ranked search with highlighted snippets
+        SELECT title, round(ts_rank(search, q)::numeric, 3) AS rank,
+               ts_headline('english', body, q) AS snippet
+        FROM articles, websearch_to_tsquery('english', 'docker volume') AS q
+        WHERE search @@ q
+        ORDER BY rank DESC;
+
+        -- Typo-tolerant title lookup
+        SELECT title, round(similarity(title, 'kubernets basic')::numeric, 2) AS score
+        FROM articles
+        WHERE title % 'kubernets basic'
+        ORDER BY score DESC;
+        ''',
+        [
+            question("Why can't a normal B-tree index speed up `WHERE body LIKE '%docker%'`?",
+                     ["B-trees only store numbers", "The pattern starts with a wildcard, so there's no prefix to look up in the sorted index", "LIKE is deprecated", "It can"], 1,
+                     "B-trees find values by their beginning; a leading wildcard forces a full scan. Trigram or full-text indexes solve it."),
+            question("What does `setweight(..., 'A')` do in a search vector?",
+                     ["Encrypts it", "Marks those lexemes as the most important for ranking", "Limits results to one", "Sorts the words alphabetically"], 1,
+                     "Ranking functions count weight-A matches (here, the title) more than weight-D matches (the body)."),
+            question("A user types 'kubernets'. Which feature can still find 'Kubernetes'?",
+                     ["Stemming in `to_tsvector`", "Trigram similarity from `pg_trgm`", "A B-tree index", "`ORDER BY title`"], 1,
+                     "Most of the three-letter chunks still match, so the similarity score stays high despite the typo."),
+        ],
+        solution_language="sql",
+    ),
 }

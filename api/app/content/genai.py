@@ -753,4 +753,321 @@ CONTENT = {
                      "Prompts and replies may contain personal data; metrics don't."),
         ],
     ),
+    "ai-streaming": lesson(
+        "A long answer can take 10 to 30 seconds to generate, but its first words are ready in under a second. Streaming sends tokens as they're produced, so users start reading immediately and can stop a response they don't need.",
+        [
+            section(
+                "How streaming works",
+                "With `\"stream\": true`, an OpenAI-compatible chat API replies with server-sent events: lines starting with `data: `, each holding a JSON chunk with a small piece of text (a *delta*), and finally `data: [DONE]`. Read the response line by line instead of waiting for the whole body. Measure **time to first token**, because that's what users perceive as speed.",
+                r'''
+                data: {"choices":[{"delta":{"content":"Big"}}]}
+
+                data: {"choices":[{"delta":{"content":"-O"}}]}
+
+                data: {"choices":[{"delta":{"content":" notation"}}]}
+
+                data: [DONE]
+                ''',
+                "text",
+            ),
+            section(
+                "Read a stream with httpx",
+                "`client.stream()` opens the response without reading the body, and `aiter_lines()` yields lines as they arrive. Parse each `data:` line, pull out the delta text, and yield it. Allow a generous read timeout for long answers but a short connect timeout. Some providers send a final chunk with usage figures and no choices, so skip chunks without text.",
+                r'''
+                import json
+                import os
+
+                import httpx
+
+                API_URL = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1") + "/chat/completions"
+
+
+                async def stream_answer(question: str):
+                    payload = {
+                        "model": os.environ.get("OPENAI_MODEL", "gpt-4o-mini"),
+                        "messages": [{"role": "user", "content": question}],
+                        "stream": True,
+                    }
+                    headers = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+                    async with httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=5.0)) as client:
+                        async with client.stream("POST", API_URL, json=payload, headers=headers) as response:
+                            response.raise_for_status()
+                            async for line in response.aiter_lines():
+                                if not line.startswith("data: "):
+                                    continue                      # blank separators and comments
+                                data = line.removeprefix("data: ")
+                                if data == "[DONE]":
+                                    break
+                                choices = json.loads(data).get("choices") or []
+                                if choices and (text := choices[0].get("delta", {}).get("content")):
+                                    yield text
+                ''',
+            ),
+            section(
+                "Forward the stream to the browser",
+                "From FastAPI, wrap the generator in a `StreamingResponse` with the `text/event-stream` media type, so the browser receives tokens as they arrive. JSON-encode each piece, because a raw newline in the text would end an SSE event early. When the user closes the tab or presses Stop, the generator stops and the upstream request closes, so you stop paying for tokens nobody will read. Make sure proxies don't buffer the stream (for nginx, send `X-Accel-Buffering: no`).",
+                r'''
+                from fastapi import FastAPI
+                from fastapi.responses import StreamingResponse
+
+                app = FastAPI()
+
+
+                @app.get("/ask")
+                async def ask(q: str) -> StreamingResponse:
+                    async def events():
+                        async for piece in stream_answer(q):
+                            yield f"data: {json.dumps(piece)}\n\n"
+                        yield "event: done\ndata: {}\n\n"
+                    return StreamingResponse(events(), media_type="text/event-stream",
+                                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+                # In the browser:
+                #   const source = new EventSource(`/ask?q=${encodeURIComponent(question)}`)
+                #   source.onmessage = (e) => { output.textContent += JSON.parse(e.data) }
+                #   source.addEventListener('done', () => source.close())
+                ''',
+            ),
+        ],
+        [
+            "Stream long answers: users see the first words in about a second.",
+            "OpenAI-compatible streams are SSE lines, `data: {...}`, ending with `data: [DONE]`.",
+            "Use `client.stream()` and `aiter_lines()` so httpx doesn't wait for the full body.",
+            "JSON-encode each forwarded piece and use the `text/event-stream` media type.",
+            "Stop the upstream request when the user disconnects, to save cost.",
+        ],
+        r'''
+        import asyncio
+        import json
+
+        import httpx
+        from fastapi import FastAPI
+        from fastapi.responses import StreamingResponse
+        from fastapi.testclient import TestClient
+
+        API_URL = "https://llm.example.com/v1/chat/completions"
+
+
+        def fake_provider(request: httpx.Request) -> httpx.Response:
+            """Stands in for the real API: replies with an SSE stream of three chunks."""
+            assert json.loads(request.content)["stream"] is True
+            pieces = ["Big", "-O", " describes growth."]
+            body = "".join(f'data: {json.dumps({"choices": [{"delta": {"content": p}}]})}\n\n' for p in pieces)
+            return httpx.Response(200, text=body + "data: [DONE]\n\n", headers={"content-type": "text/event-stream"})
+
+
+        async def stream_answer(question: str, transport: httpx.AsyncBaseTransport | None = None):
+            payload = {"model": "any-model", "messages": [{"role": "user", "content": question}], "stream": True}
+            async with httpx.AsyncClient(transport=transport, timeout=httpx.Timeout(60.0, connect=5.0)) as client:
+                async with client.stream("POST", API_URL, json=payload) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        data = line.removeprefix("data: ")
+                        if data == "[DONE]":
+                            break
+                        choices = json.loads(data).get("choices") or []
+                        if choices and (text := choices[0].get("delta", {}).get("content")):
+                            yield text
+
+
+        app = FastAPI()
+        transport = httpx.MockTransport(fake_provider)      # remove it to call a real API
+
+
+        @app.get("/ask")
+        async def ask(q: str) -> StreamingResponse:
+            async def events():
+                async for piece in stream_answer(q, transport):
+                    yield f"data: {json.dumps(piece)}\n\n"
+                yield "event: done\ndata: {}\n\n"
+            return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+        async def collect() -> str:
+            return "".join([piece async for piece in stream_answer("What is Big-O?", transport)])
+
+
+        assert asyncio.run(collect()) == "Big-O describes growth."
+        with TestClient(app).stream("GET", "/ask", params={"q": "What is Big-O?"}) as response:
+            events = [line for line in response.iter_lines() if line.startswith("data: ")]
+        assert [json.loads(e.removeprefix("data: ")) for e in events[:-1]] == ["Big", "-O", " describes growth."]
+        print("all checks passed")
+        ''',
+        [
+            question("What does 'time to first token' measure?",
+                     ["The total generation time", "How long until the first piece of the answer arrives, which is what users perceive as responsiveness", "The price per token", "The model's size"], 1,
+                     "A stream that starts in 0.5 s feels fast, even if the full answer takes 20 s."),
+            question("Why JSON-encode each text piece before sending it as `data: ...` to the browser?",
+                     ["To compress it", "A raw newline in the text would end the SSE event early and corrupt the stream", "Browsers only accept JSON", "To encrypt it"], 1,
+                     "SSE events are separated by blank lines, so text containing newlines must be encoded."),
+            question("The user closes the tab halfway through an answer. What should the server do?",
+                     ["Keep generating and cache the answer", "Stop reading the stream and close the upstream request, to stop paying for tokens", "Retry the request", "Email the answer"], 1,
+                     "Generating text nobody will read only adds cost and load."),
+        ],
+    ),
+    "ai-cost": lesson(
+        "LLM features are billed per token and can be slow, so cost and latency are design concerns from day one. Measure token usage, then pull the big levers: cache repeated work, send easy requests to smaller models, trim prompts, and batch work that doesn't need an instant answer.",
+        [
+            section(
+                "Estimate cost before you build",
+                "Cost per request ≈ input tokens × input price + output tokens × output price. Output tokens usually cost several times more than input tokens, and long system prompts or retrieved context are paid for on every request. Multiply by your traffic to see the monthly bill, and log the `usage` field of every response to track real numbers.",
+                r'''
+                def monthly_cost(requests_per_day: int, input_tokens: int, output_tokens: int,
+                                 input_price_per_million: float, output_price_per_million: float) -> float:
+                    per_request = (input_tokens * input_price_per_million
+                                   + output_tokens * output_price_per_million) / 1_000_000
+                    return per_request * requests_per_day * 30
+
+
+                # 20,000 requests a day, 3,000-token prompts (with retrieved context), 400-token answers.
+                # The prices are illustrative: check your provider's current price list.
+                print(round(monthly_cost(20_000, 3_000, 400, input_price_per_million=3.0, output_price_per_million=15.0)))
+                # 9000: $5,400 of input plus $3,600 of output each month
+                ''',
+            ),
+            section(
+                "Cache what repeats",
+                "- **Exact-match cache**: hash the model, the parameters and the messages. When the same request arrives again (FAQ questions, re-renders, retries), return the stored answer instantly and for free. Only cache deterministic, non-personal requests, and set a TTL.\n"
+                "- **Semantic cache**: embed the question and reuse the answer to a very similar earlier question. It catches paraphrases, but it can return the wrong answer for a subtly different question, so use a strict similarity threshold and evaluate it.\n"
+                "- **Provider prompt caching**: many providers cache a long, unchanging prompt prefix (system prompt, documents, tool definitions) and bill it at a fraction of the normal price on later requests. Put stable content first and the changing question last to benefit.",
+                r'''
+                import hashlib
+                import json
+                import time
+
+
+                class ResponseCache:
+                    def __init__(self, ttl_seconds: float = 3600):
+                        self.ttl = ttl_seconds
+                        self.store: dict[str, tuple[float, str]] = {}
+
+                    @staticmethod
+                    def key(model: str, messages: list[dict], **params) -> str:
+                        blob = json.dumps({"model": model, "messages": messages, "params": params}, sort_keys=True)
+                        return hashlib.sha256(blob.encode()).hexdigest()
+
+                    def get(self, key: str) -> str | None:
+                        hit = self.store.get(key)
+                        if hit and time.monotonic() - hit[0] < self.ttl:
+                            return hit[1]
+                        return None
+
+                    def put(self, key: str, answer: str) -> None:
+                        self.store[key] = (time.monotonic(), answer)
+                ''',
+            ),
+            section(
+                "Route, trim and batch",
+                "- **Model routing**: most requests are easy. Send them to a small, fast model and escalate to a large model only for hard ones, decided by simple rules (length, keywords, the feature) or a cheap classifier. Check with your evaluation set that quality holds.\n"
+                "- **Trim tokens**: shorter system prompts, fewer and smaller retrieved chunks, and a `max_tokens` limit on output.\n"
+                "- **Batch**: work that can wait (nightly summaries, classifying a backlog) can go through a provider's batch API, usually at a large discount, or be grouped into fewer requests.",
+                r'''
+                SMALL_MODEL, LARGE_MODEL = "small-fast-model", "large-capable-model"
+                HARD_HINTS = ("prove", "design", "compare", "step by step", "debug", "architecture")
+
+
+                def choose_model(question: str) -> str:
+                    """A simple router: long or clearly complex questions get the large model."""
+                    text = question.lower()
+                    if len(text) > 600 or any(hint in text for hint in HARD_HINTS):
+                        return LARGE_MODEL
+                    return SMALL_MODEL
+
+
+                print(choose_model("What does HTTP 404 mean?"))                    # small-fast-model
+                print(choose_model("Compare REST and gRPC for internal services"))  # large-capable-model
+                ''',
+            ),
+        ],
+        [
+            "Estimate cost per request and per month before building, and log real `usage`.",
+            "Output tokens cost more than input tokens; cap them with `max_tokens`.",
+            "Exact-match caching is free and safe for deterministic, non-personal requests.",
+            "Put stable content first in prompts to benefit from provider prompt caching.",
+            "Route easy requests to smaller models (verified with evaluations), and batch work that can wait.",
+        ],
+        r'''
+        import hashlib
+        import json
+        import time
+
+        SMALL, LARGE = "small-fast-model", "large-capable-model"
+        PRICES = {SMALL: (0.25, 1.25), LARGE: (3.0, 15.0)}     # $ per million input/output tokens (illustrative)
+
+
+        class ResponseCache:
+            def __init__(self, ttl_seconds: float = 3600):
+                self.ttl, self.store = ttl_seconds, {}
+
+            @staticmethod
+            def key(model: str, messages: list[dict]) -> str:
+                blob = json.dumps({"model": model, "messages": messages}, sort_keys=True)
+                return hashlib.sha256(blob.encode()).hexdigest()
+
+            def get(self, key: str):
+                hit = self.store.get(key)
+                return hit[1] if hit and time.monotonic() - hit[0] < self.ttl else None
+
+            def put(self, key: str, answer: str) -> None:
+                self.store[key] = (time.monotonic(), answer)
+
+
+        def choose_model(question: str) -> str:
+            hard = ("design", "compare", "debug", "step by step", "prove")
+            return LARGE if len(question) > 600 or any(word in question.lower() for word in hard) else SMALL
+
+
+        calls: list[str] = []
+
+
+        def call_model(model: str, messages: list[dict]) -> str:
+            calls.append(model)                        # a real version would call the API here
+            return f"[{model}] answer to: {messages[-1]['content']}"
+
+
+        cache = ResponseCache()
+
+
+        def answer(question: str) -> str:
+            model = choose_model(question)
+            messages = [{"role": "system", "content": "You are a concise tutor."},   # stable prefix first
+                        {"role": "user", "content": question}]
+            key = cache.key(model, messages)
+            if (cached := cache.get(key)) is not None:
+                return cached
+            result = call_model(model, messages)
+            cache.put(key, result)
+            return result
+
+
+        def monthly_cost(requests_per_day, input_tokens, output_tokens, model):
+            input_price, output_price = PRICES[model]
+            return requests_per_day * 30 * (input_tokens * input_price + output_tokens * output_price) / 1_000_000
+
+
+        answer("What is a REST API?")
+        answer("What is a REST API?")                     # served from the cache
+        answer("Compare REST and GraphQL for a mobile app")
+        assert calls == [SMALL, LARGE]
+
+        before = monthly_cost(20_000, 2_000, 400, LARGE)                    # everything on the large model
+        after = (monthly_cost(20_000 * 0.8 * 0.7, 2_000, 400, SMALL)        # 80% routed small, 30% cache hits
+                 + monthly_cost(20_000 * 0.2 * 0.7, 2_000, 400, LARGE))
+        print(f"before ${before:,.0f}/month, after ${after:,.0f}/month")     # before $7,200, after $1,344
+        assert round(before) == 7200 and round(after) == 1344
+        ''',
+        [
+            question("A prompt starts with a 2,000-token system prompt that never changes, followed by the user's question. How do you benefit from provider prompt caching?",
+                     ["Put the question first", "Keep the stable system prompt at the start, so the cached prefix matches every request", "Shorten the question", "Turn off streaming"], 1,
+                     "Prompt caches match on an identical prefix, so stable content must come first."),
+            question("Which requests are safe for an exact-match response cache?",
+                     ["Personalised answers containing user data", "Deterministic, non-personal requests such as FAQ questions", "Every request", "Requests with a very high temperature"], 1,
+                     "Caching personal answers could leak them to other users, and random outputs aren't meant to repeat."),
+            question("What must you check before routing more traffic to a smaller model?",
+                     ["Nothing: smaller is always fine", "Its quality on your evaluation set, compared with the larger model", "The model's name", "Its logo"], 1,
+                     "Cost savings only count if the answers stay good enough; evaluations tell you that."),
+        ],
+    ),
 }

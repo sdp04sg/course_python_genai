@@ -515,4 +515,193 @@ CONTENT = {
                      "`Task('Write tests')` creates a new object and runs `__init__` on it."),
         ],
     ),
+    "python-strings": lesson(
+        "Strings are immutable sequences of characters. String methods and f-strings handle most everyday text work: cleaning input, searching, splitting and formatting output.",
+        [
+            section(
+                "Indexing, slicing and immutability",
+                "A string is a sequence: index it with `s[0]`, slice it with `s[start:stop:step]`, check membership with `in`, and loop over it. Strings can't be changed in place. Methods such as `strip()` return a *new* string, so assign the result.",
+                r'''
+                word = "Python"
+                print(word[0], word[-1])        # P n
+                print(word[0:3])                # Pyt   (stop is excluded)
+                print(word[::-1])               # nohtyP (a step of -1 reverses)
+                print(len(word), "th" in word)  # 6 True
+
+                name = "  ada lovelace "
+                name.strip()                    # returns a new string...
+                print(repr(name))               # '  ada lovelace '  ...the original is unchanged
+                name = name.strip().title()     # so assign the result
+                print(name)                     # Ada Lovelace
+                ''',
+            ),
+            section(
+                "Everyday string methods",
+                "- `strip()`, `lower()`, `upper()` and `title()` clean and normalise text.\n"
+                "- `split()` breaks text into a list; `'sep'.join(items)` glues a list back together.\n"
+                "- `replace()`, `startswith()`, `endswith()`, `find()` and `count()` search and edit.\n\n"
+                "Normalise user input before comparing it. `casefold()` is like `lower()` but also handles letters such as the German ß.",
+                r'''
+                line = "alice@example.com, bob@example.com ,carol@example.com"
+                emails = line.replace(" ", "").split(",")
+                print(emails)          # ['alice@example.com', 'bob@example.com', 'carol@example.com']
+                print("; ".join(emails))
+
+                print("report.csv".endswith(".csv"))            # True
+                print("banana".count("an"))                     # 2
+                print("Hello World".replace("World", "Python"))  # Hello Python
+                print("STRASSE".casefold() == "straße".casefold())   # True
+                ''',
+            ),
+            section(
+                "Format output with f-strings",
+                "An f-string evaluates the expressions inside `{}`. After a colon you can add a format spec: width and alignment (`<`, `>`, `^`), a thousands separator, decimal places and percentages. `{value=}` prints the expression and its value, which is handy for debugging.",
+                r'''
+                item, price, qty = "Notebook", 3.5, 12
+                print(f"{item}: {qty} x ${price:.2f} = ${qty * price:,.2f}")
+                # Notebook: 12 x $3.50 = $42.00
+
+                for name, score in [("Ada", 0.9567), ("Grace", 0.88)]:
+                    print(f"{name:<8}|{score:>8.1%}")
+                # Ada     |   95.7%
+                # Grace   |   88.0%
+
+                print(f"{1234567.891:,.1f}")    # 1,234,567.9
+                print(f"{qty=}")                # qty=12
+                ''',
+            ),
+        ],
+        [
+            "Strings are immutable: methods return new strings, so assign the result.",
+            "`split()` and `join()` convert between text and lists.",
+            "Normalise text (`strip`, `casefold`) before comparing user input.",
+            "f-strings format numbers with specs such as `:.2f`, `:,` and `:>8`.",
+        ],
+        r'''
+        def clean_names(raw: list[str]) -> list[str]:
+            cleaned = []
+            for name in raw:
+                name = " ".join(name.split())        # trim, and collapse repeated inner spaces
+                if name:
+                    cleaned.append(name.title())
+            return cleaned
+
+
+        names = clean_names(["  ada LOVELACE", "grace   hopper ", "", "   ", "alan turing"])
+        print(f"{'#':>2}  {'Name':<15} {'Letters':>7}")
+        for number, name in enumerate(names, start=1):
+            letters = len(name.replace(" ", ""))
+            print(f"{number:>2}  {name:<15} {letters:>7}")
+        #  #  Name            Letters
+        #  1  Ada Lovelace         11
+        #  2  Grace Hopper         11
+        #  3  Alan Turing          10
+        ''',
+        [
+            question("What does `'Python'[1:4]` return?", ["'Pyt'", "'yth'", "'ytho'", "'Pyth'"], 1,
+                     "A slice includes the start index and stops before the end index: indexes 1, 2 and 3."),
+            question("After `s = ' hi '` and then `s.strip()`, what is `s`?", ["'hi'", "' hi '", "None", "An error is raised"], 1,
+                     "Strings are immutable. `strip()` returned a new string, which was never assigned."),
+            question("Which f-string prints `3.14` when `pi = 3.14159`?", ["f'{pi:.2f}'", "f'{pi:2}'", "f'{pi:.2%}'", "f'{pi:>2}'"], 0,
+                     "`.2f` means fixed-point notation with two decimal places."),
+        ],
+    ),
+    "python-comprehensions": lesson(
+        "Comprehensions build lists, dicts and sets in one readable expression, and built-ins such as `enumerate`, `zip`, `sorted`, `sum`, `any` and `all` replace many hand-written loops.",
+        [
+            section(
+                "List, dict and set comprehensions",
+                "`[expression for item in items if condition]` builds a list: it transforms each item and optionally filters. Curly braces build a set, or a dict when you write `key: value`. Two `for` clauses read left to right, like nested loops.\n\n"
+                "Use comprehensions for simple transformations. Switch back to a regular loop when the logic needs several steps or has side effects such as printing.",
+                r'''
+                prices = [12.5, 3.0, 8.25, 20.0]
+                with_tax = [round(p * 1.2, 2) for p in prices]      # transform each item
+                cheap = [p for p in prices if p < 10]               # keep some items
+                print(with_tax, cheap)      # [15.0, 3.6, 9.9, 24.0] [3.0, 8.25]
+
+                words = ["apple", "Avocado", "banana", "apple"]
+                first_letters = {w[0].lower() for w in words}       # a set, such as {'a', 'b'}
+                lengths = {w: len(w) for w in words}                # a dict; repeated keys collapse
+                print(first_letters, lengths)
+
+                grid = [[1, 2], [3], [4, 5]]
+                flat = [n for row in grid for n in row]             # [1, 2, 3, 4, 5]
+                print(flat)
+                ''',
+            ),
+            section(
+                "enumerate, zip and sorted",
+                "`enumerate()` gives you a counter alongside each item. `zip()` walks several lists in step and stops at the shortest. `sorted()` returns a new sorted list; its `key` argument is a function that picks what to sort by, and `reverse=True` flips the order. `min()` and `max()` take `key` too.\n\n"
+                "`lambda pair: pair[1]` is a tiny inline function: it takes a pair and returns its second item.",
+                r'''
+                names = ["Ada", "Grace", "Alan"]
+                scores = [92, 88, 95]
+
+                for rank, name in enumerate(names, start=1):
+                    print(rank, name)                            # 1 Ada, 2 Grace, 3 Alan
+
+                pairs = list(zip(names, scores))                 # [('Ada', 92), ('Grace', 88), ('Alan', 95)]
+                best_first = sorted(pairs, key=lambda pair: pair[1], reverse=True)
+                print(best_first[0])                             # ('Alan', 95)
+                print(max(pairs, key=lambda pair: pair[1]))      # the same answer
+                print(dict(zip(names, scores)))                  # {'Ada': 92, 'Grace': 88, 'Alan': 95}
+                ''',
+            ),
+            section(
+                "sum, any and all with generator expressions",
+                "Without the square brackets, a comprehension becomes a *generator expression*, which produces values one at a time instead of building a whole list. Pass it straight to `sum()`, `any()` (is at least one true?) or `all()` (are all of them true?). `any` and `all` stop as soon as they know the answer.",
+                r'''
+                orders = [
+                    {"id": 1, "total": 30.0, "paid": True},
+                    {"id": 2, "total": 12.5, "paid": False},
+                    {"id": 3, "total": 99.9, "paid": True},
+                ]
+
+                revenue = sum(o["total"] for o in orders if o["paid"])
+                has_unpaid = any(not o["paid"] for o in orders)
+                all_positive = all(o["total"] > 0 for o in orders)
+                print(round(revenue, 2), has_unpaid, all_positive)   # 129.9 True True
+                ''',
+            ),
+        ],
+        [
+            "`[f(x) for x in items if condition]` transforms and filters in one expression; braces give a set or a dict.",
+            "Prefer a plain loop when the logic needs several statements.",
+            "`enumerate` and `zip` replace manual index counters.",
+            "`sorted(items, key=...)` returns a new list; `list.sort()` sorts in place.",
+            "Generator expressions feed `sum`, `any` and `all` without building a list.",
+        ],
+        r'''
+        orders = [
+            {"id": 1, "customer": "ada", "items": ["pen", "notebook"], "total": 15.5},
+            {"id": 2, "customer": "grace", "items": ["laptop"], "total": 899.0},
+            {"id": 3, "customer": "ada", "items": ["pen"], "total": 2.5},
+            {"id": 4, "customer": "alan", "items": ["mouse", "pen"], "total": 25.0},
+        ]
+
+        totals = [order["total"] for order in orders]
+        spent = {}
+        for order in orders:                         # a loop is clearer for running totals
+            spent[order["customer"]] = spent.get(order["customer"], 0) + order["total"]
+        products = {item for order in orders for item in order["items"]}
+        top_three = sorted(orders, key=lambda order: order["total"], reverse=True)[:3]
+
+        print(totals)                                # [15.5, 899.0, 2.5, 25.0]
+        print(spent)                                 # {'ada': 18.0, 'grace': 899.0, 'alan': 25.0}
+        print(sorted(products))                      # ['laptop', 'mouse', 'notebook', 'pen']
+        print([order["id"] for order in top_three])  # [2, 4, 1]
+        print(any(order["total"] > 500 for order in orders),     # True
+              all(order["items"] for order in orders))           # True
+        for order_id, total in zip([order["id"] for order in orders], totals):
+            print(f"order {order_id}: {total:.2f}")
+        ''',
+        [
+            question("What does `[n * n for n in range(5) if n % 2 == 0]` produce?", ["[0, 4, 16]", "[0, 1, 4, 9, 16]", "[1, 9]", "[4, 16]"], 0,
+                     "It keeps the even numbers 0, 2 and 4, then squares each one."),
+            question("Which built-in pairs up items from two lists by position?", ["`enumerate()`", "`zip()`", "`map()`", "`sorted()`"], 1,
+                     "`zip(a, b)` yields `(a[0], b[0])`, `(a[1], b[1])` and so on, stopping at the shorter list."),
+            question("What does `any([])` return?", ["True", "False", "None", "It raises an error"], 1,
+                     "`any` asks whether at least one item is true; an empty list has none. (`all([])` is True.)"),
+        ],
+    ),
 }

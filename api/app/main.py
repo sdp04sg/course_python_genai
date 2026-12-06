@@ -17,7 +17,7 @@ from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app.content import LESSON_CONTENT
+from app.content import COURSE_PROBLEMS, LESSON_CONTENT
 from app.curriculum import COURSES
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -31,7 +31,7 @@ SYSTEM_PROMPT = (
     "You are a patient programming tutor for a practical course in Python (beginner to "
     "advanced), data structures and algorithms, FastAPI, server-side fundamentals (HTTP, APIs, "
     "authentication, security), PostgreSQL and SQL, MongoDB, TypeScript, Docker, system design, "
-    "generative AI, and MCP. You also help learners prepare for technical interviews. Explain concepts step by step, ask the learner "
+    "generative AI, and MCP. You also help learners prepare for technical interviews, including coding (DSA) and system design problems: give hints before full solutions. Explain concepts step by step, ask the learner "
     "to try small exercises, and give hints before complete solutions. Be honest about "
     "uncertainty. You cannot see or change the learner's progress, access external tools, "
     "or run code. Never ask for secrets or claim to have used an MCP tool."
@@ -261,6 +261,13 @@ def create_app(
         for module in course["modules"]
         for lesson in module["lessons"]
     }
+    problem_ids = {item["id"] for problems in COURSE_PROBLEMS.values() for item in problems}
+    # Progress is stored for lessons and for solved interview problems.
+    trackable_ids = lessons | problem_ids
+    course_list = [
+        {**course, "problem_count": len(COURSE_PROBLEMS.get(course["id"], []))}
+        for course in COURSES
+    ]
 
     @application.get("/api/health")
     async def health() -> dict[str, str]:
@@ -268,7 +275,7 @@ def create_app(
 
     @application.get("/api/courses")
     async def courses() -> list[dict]:
-        return COURSES
+        return course_list
 
     @application.get("/api/lessons/{lesson_id}")
     async def lesson_content(lesson_id: str) -> dict:
@@ -297,6 +304,17 @@ def create_app(
             ],
         }
 
+    @application.get("/api/courses/{course_id}/problems")
+    async def course_problems(course_id: str) -> dict:
+        course = next((item for item in COURSES if item["id"] == course_id), None)
+        if course is None:
+            raise HTTPException(status_code=404, detail="Course not found.")
+        return {
+            "course_id": course["id"],
+            "course_title": course["title"],
+            "problems": COURSE_PROBLEMS.get(course_id, []),
+        }
+
     @application.get("/api/progress")
     async def progress() -> dict[str, bool]:
         return _get_progress(progress_database)
@@ -305,7 +323,7 @@ def create_app(
     async def update_progress(
         lesson_id: str, update: ProgressUpdate
     ) -> dict[str, bool]:
-        if lesson_id not in lessons:
+        if lesson_id not in trackable_ids:
             raise HTTPException(status_code=404, detail="Lesson not found.")
         with sqlite3.connect(progress_database) as connection:
             connection.execute(

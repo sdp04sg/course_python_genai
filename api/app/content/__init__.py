@@ -1,4 +1,4 @@
-"""Tutorial content and interview questions for every lesson in app.curriculum."""
+"""Tutorial content, interview questions and interview problems for app.curriculum."""
 
 from app.content import (
     agents_mcp,
@@ -16,6 +16,8 @@ from app.content import (
     interview_system_design,
     mongodb,
     postgres,
+    problems_dsa,
+    problems_system_design,
     python_advanced,
     python_foundations,
     system_design,
@@ -53,3 +55,25 @@ for _group in (
 
 for _lesson_id, _content in LESSON_CONTENT.items():
     _content["interview"] = INTERVIEW_QUESTIONS.get(_lesson_id, [])
+    _content["problems"] = []
+
+# Interview problems (coding and design) for the courses that have them, keyed by course id.
+COURSE_PROBLEMS: dict[str, list[dict]] = {
+    "dsa": problems_dsa.PROBLEMS,
+    "system-design": problems_system_design.PROBLEMS,
+}
+
+# Each lesson lists the problems that practise it, so a lesson page can link to them.
+for _course_id, _problems in COURSE_PROBLEMS.items():
+    for _problem in _problems:
+        for _lesson_id in _problem["lessons"]:
+            if _lesson_id not in LESSON_CONTENT:
+                raise ValueError(f"Problem {_problem['id']} refers to unknown lesson {_lesson_id}")
+            LESSON_CONTENT[_lesson_id]["problems"].append(
+                {
+                    "id": _problem["id"],
+                    "title": _problem["title"],
+                    "difficulty": _problem["difficulty"],
+                    "course_id": _course_id,
+                }
+            )

@@ -1174,4 +1174,313 @@ CONTENT = {
                      "Libraries and modules just get loggers; the application decides where logs go and at what level."),
         ],
     ),
+    "pyadv-pattern-matching": lesson(
+        "`match`/`case` (Python 3.10+) compares a value against patterns that describe its *shape* (literals, sequences, mappings and classes) and binds the parts you need to names. It replaces long `if`/`elif` chains that test types and keys.",
+        [
+            section(
+                "Literal, capture and wildcard patterns",
+                "A `case` with a literal compares by equality, and `|` combines alternatives. A bare name *captures* the value, and `_` matches anything without binding it. Cases are tried top to bottom and the first match wins. A guard (`if ...`) adds an extra condition.\n\n"
+                "Watch out: `case NOT_FOUND:` doesn't compare against a constant called `NOT_FOUND`; it captures any value into that name. Compare against constants with dotted names such as `HTTPStatus.NOT_FOUND`.",
+                r'''
+                def http_status(code: int) -> str:
+                    match code:
+                        case 200 | 201 | 204:
+                            return "success"
+                        case 301 | 302:
+                            return "redirect"
+                        case 404:
+                            return "not found"
+                        case n if 500 <= n < 600:          # capture plus a guard
+                            return f"server error {n}"
+                        case _:
+                            return "something else"
+
+
+                print(http_status(201), http_status(503), http_status(418))
+                # success server error 503 something else
+                ''',
+            ),
+            section(
+                "Sequence and mapping patterns",
+                "Sequence patterns match lists and tuples by length and position, and `*rest` collects the remainder (strings are deliberately not treated as sequences here). Mapping patterns match dicts that *contain* the listed keys (extra keys are allowed) and bind their values. Together they make parsing commands and JSON messages short and readable.",
+                r'''
+                def handle(command):
+                    match command:
+                        case ["go", direction]:
+                            return f"going {direction}"
+                        case ["drop", *items] if items:
+                            return f"dropping {', '.join(items)}"
+                        case {"action": "move", "x": int(x), "y": int(y)}:
+                            return f"move to ({x}, {y})"
+                        case {"action": "say", "text": str(text)}:
+                            return f"saying {text!r}"
+                        case _:
+                            return "unknown command"
+
+
+                print(handle(["go", "north"]))                                  # going north
+                print(handle(["drop", "key", "lamp"]))                          # dropping key, lamp
+                print(handle({"action": "move", "x": 1, "y": 2, "speed": 5}))   # move to (1, 2)
+                print(handle({"action": "move", "x": "1", "y": 2}))             # unknown command: x isn't an int
+                ''',
+            ),
+            section(
+                "Class patterns",
+                "`case Point(x=0, y=0)` checks the type and the attributes. Dataclasses define `__match_args__`, so positional patterns such as `Point(0, y)` work too. Pattern matching shines on trees of objects, such as the nodes of an expression evaluator.",
+                r'''
+                from dataclasses import dataclass
+
+
+                @dataclass
+                class Num:
+                    value: float
+
+
+                @dataclass
+                class Add:
+                    left: object
+                    right: object
+
+
+                @dataclass
+                class Mul:
+                    left: object
+                    right: object
+
+
+                def evaluate(node) -> float:
+                    match node:
+                        case Num(value):
+                            return value
+                        case Add(left, right):
+                            return evaluate(left) + evaluate(right)
+                        case Mul(Num(0), _) | Mul(_, Num(0)):
+                            return 0                            # anything times zero
+                        case Mul(left, right):
+                            return evaluate(left) * evaluate(right)
+                        case _:
+                            raise TypeError(f"unknown node {node!r}")
+
+
+                print(evaluate(Add(Num(2), Mul(Num(3), Num(4)))))   # 14
+                ''',
+            ),
+        ],
+        [
+            "`match` compares shape and binds names; the first matching `case` wins.",
+            "A bare name captures; compare against constants with dotted names such as `Color.RED`.",
+            "Mapping patterns allow extra keys; sequence patterns check the length.",
+            "Use guards (`if ...`) for conditions that patterns can't express.",
+            "Pattern matching needs Python 3.10 or later.",
+        ],
+        r'''
+        def run(command) -> str:
+            match command:
+                case {"action": "move", "x": int(x), "y": int(y)}:
+                    return f"moved to ({x}, {y})"
+                case {"action": "rotate", "degrees": int(degrees)} if degrees % 90 == 0:
+                    return f"rotated {degrees} degrees"
+                case {"action": "rotate"}:
+                    return "rotation must be a multiple of 90"
+                case {"action": "say", "text": str(text)} if text.strip():
+                    return f"said {text.strip()!r}"
+                case {"action": str(action)}:
+                    return f"unknown action {action!r}"
+                case _:
+                    return "invalid command: expected a dict with an 'action' key"
+
+
+        tests = [
+            ({"action": "move", "x": 1, "y": 2}, "moved to (1, 2)"),
+            ({"action": "rotate", "degrees": 180}, "rotated 180 degrees"),
+            ({"action": "rotate", "degrees": 45}, "rotation must be a multiple of 90"),
+            ({"action": "say", "text": "  hello "}, "said 'hello'"),
+            ({"action": "dance"}, "unknown action 'dance'"),
+            (["move", 1, 2], "invalid command: expected a dict with an 'action' key"),
+        ]
+        for command, expected in tests:
+            assert run(command) == expected, (command, run(command))
+        print("all commands handled")
+        ''',
+        [
+            question("In `match point:`, what does `case (0, y):` do with the tuple `(0, 5)`?",
+                     ["It fails because y is undefined", "It matches and binds y = 5", "It compares with an existing variable y", "It matches only (0, 0)"], 1,
+                     "A bare name in a pattern is a capture pattern: it binds whatever value is at that position."),
+            question("Does `case {\"type\": \"click\"}:` match `{\"type\": \"click\", \"x\": 3}`?",
+                     ["Yes: mapping patterns allow extra keys", "No: the keys must match exactly", "Only with a guard", "Only if x is captured"], 0,
+                     "Mapping patterns check that the listed keys exist with matching values; other keys are allowed (capture them with `**rest`)."),
+            question("Why is `case RED:` a bug when `RED` is a module-level constant?",
+                     ["It's a syntax error", "It captures any value into a new name RED instead of comparing", "It compares by identity", "It only works for strings"], 1,
+                     "Bare names capture. Use a dotted name, such as `Color.RED`, to compare against a constant."),
+        ],
+    ),
+    "pyadv-descriptors": lesson(
+        "Attribute access in Python is programmable. Properties and descriptors run code when an attribute is read or set, `__slots__` trades flexibility for memory, and metaclasses (or the simpler `__init_subclass__`) customise how classes themselves are created.",
+        [
+            section(
+                "Properties, and the descriptors behind them",
+                "`@property` turns a method into a computed or validated attribute. Under the hood it's a *descriptor*: an object with `__get__`, `__set__` or `__delete__`, stored as a class attribute. Writing your own descriptor lets you reuse validation across many attributes and classes; `__set_name__` tells it which attribute name it manages.",
+                r'''
+                class Positive:
+                    """A reusable validated attribute."""
+
+                    def __set_name__(self, owner, name):
+                        self.private = "_" + name                  # e.g. 'price' -> '_price'
+
+                    def __get__(self, instance, owner):
+                        if instance is None:
+                            return self                            # accessed on the class itself
+                        return getattr(instance, self.private)
+
+                    def __set__(self, instance, value):
+                        if value <= 0:
+                            raise ValueError(f"{self.private[1:]} must be positive, got {value}")
+                        setattr(instance, self.private, value)
+
+
+                class Product:
+                    price = Positive()
+                    stock = Positive()
+
+                    def __init__(self, name, price, stock):
+                        self.name, self.price, self.stock = name, price, stock   # runs Positive.__set__
+
+
+                item = Product("Pen", 2.5, 10)
+                print(item.price)            # 2.5
+                try:
+                    item.stock = 0
+                except ValueError as error:
+                    print(error)             # stock must be positive, got 0
+                ''',
+            ),
+            section(
+                "__slots__: fixed attributes, less memory",
+                "Normally each instance keeps its attributes in a `__dict__`. Declaring `__slots__` replaces it with fixed storage: instances use noticeably less memory, and a typo in an attribute name raises `AttributeError` instead of silently creating a new attribute. The cost is that you can't add new attributes at runtime. Use it for classes with very many instances; dataclasses support it with `@dataclass(slots=True)`.",
+                r'''
+                import sys
+                from dataclasses import dataclass
+
+
+                class PointDict:
+                    def __init__(self, x, y):
+                        self.x, self.y = x, y
+
+
+                class PointSlots:
+                    __slots__ = ("x", "y")
+
+                    def __init__(self, x, y):
+                        self.x, self.y = x, y
+
+
+                @dataclass(slots=True)
+                class PointData:
+                    x: float
+                    y: float
+
+
+                a, b = PointDict(1, 2), PointSlots(1, 2)
+                print(sys.getsizeof(a) + sys.getsizeof(a.__dict__), sys.getsizeof(b))   # the dict version is larger
+                try:
+                    b.z = 3
+                except AttributeError as error:
+                    print("no new attributes:", error)
+                ''',
+            ),
+            section(
+                "Metaclasses and __init_subclass__",
+                "Classes are objects too, created by a *metaclass* (normally `type`). A custom metaclass can inspect or change every class it creates, which is how some frameworks register models and enforce conventions. For most needs, `__init_subclass__` is simpler: it runs on the parent class whenever a subclass is defined.",
+                r'''
+                class Plugin:
+                    registry: dict[str, type] = {}
+
+                    def __init_subclass__(cls, name: str, **kwargs):
+                        super().__init_subclass__(**kwargs)
+                        Plugin.registry[name] = cls              # every subclass registers itself
+
+
+                class CsvExporter(Plugin, name="csv"):
+                    pass
+
+
+                class JsonExporter(Plugin, name="json"):
+                    pass
+
+
+                print(sorted(Plugin.registry))                   # ['csv', 'json']
+
+
+                class CapitalisedNames(type):
+                    """A metaclass: runs once for each class that uses it."""
+
+                    def __new__(mcls, name, bases, namespace):
+                        if not name[0].isupper():
+                            raise TypeError(f"class name {name!r} must start with a capital letter")
+                        return super().__new__(mcls, name, bases, namespace)
+
+
+                class Report(metaclass=CapitalisedNames):         # fine; 'class report' would raise TypeError
+                    pass
+                ''',
+            ),
+        ],
+        [
+            "Descriptors (`__get__`/`__set__` on a class attribute) power properties, methods and ORM fields.",
+            "`__set_name__` lets a descriptor learn the name of the attribute it manages.",
+            "`__slots__` saves memory and blocks new attributes; `@dataclass(slots=True)` adds it for you.",
+            "Prefer `__init_subclass__` or class decorators to metaclasses unless you must control class creation itself.",
+        ],
+        r'''
+        class Positive:
+            def __set_name__(self, owner, name):
+                self.name, self.private = name, "_" + name
+
+            def __get__(self, instance, owner):
+                if instance is None:
+                    return self
+                return getattr(instance, self.private)
+
+            def __set__(self, instance, value):
+                if not isinstance(value, (int, float)) or value <= 0:
+                    raise ValueError(f"{self.name} must be a positive number, got {value!r}")
+                setattr(instance, self.private, value)
+
+
+        class Product:
+            __slots__ = ("name", "_price", "_stock")      # storage for the descriptors' values
+            price = Positive()
+            stock = Positive()
+
+            def __init__(self, name: str, price: float, stock: int):
+                self.name, self.price, self.stock = name, price, stock
+
+            def __repr__(self):
+                return f"Product({self.name!r}, price={self.price}, stock={self.stock})"
+
+
+        pen = Product("Pen", 2.5, 100)
+        print(pen)                                        # Product('Pen', price=2.5, stock=100)
+        for bad in (0, -3, "ten"):
+            try:
+                pen.stock = bad
+            except ValueError as error:
+                print(error)
+        try:
+            pen.colour = "blue"
+        except AttributeError:
+            print("__slots__ caught the typo-prone attribute pen.colour")
+        ''',
+        [
+            question("What makes an object a descriptor?",
+                     ["It defines `__get__`, `__set__` or `__delete__` and is stored as a class attribute", "It inherits from `property`", "It is decorated with `@descriptor`", "It defines `__getattr__`"], 0,
+                     "Python finds descriptors on the class and calls their `__get__`/`__set__` when the attribute is used on an instance."),
+            question("What do you give up by adding `__slots__` to a class?",
+                     ["Methods", "Inheritance", "Adding arbitrary new attributes to instances", "Type hints"], 2,
+                     "Instances have no `__dict__`, so only the named slots can be set."),
+            question("What is the simplest way to run code whenever a subclass is defined?",
+                     ["A metaclass", "`__init_subclass__`", "`__new__` on instances", "A descriptor"], 1,
+                     "`__init_subclass__` is a hook on the parent class, with no metaclass needed."),
+        ],
+    ),
 }

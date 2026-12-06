@@ -853,4 +853,253 @@ CONTENT = {
         ],
         "text",
     ),
+    "mongo-validation-streams": lesson(
+        "MongoDB is flexible, but production data still needs rules. Schema validation rejects malformed documents at the database, TTL indexes delete expired data automatically, and change streams let applications react to inserts and updates as they happen.",
+        [
+            section(
+                "Schema validation with $jsonSchema",
+                "Attach a validator when you create a collection, or later with `collMod`. Documents that break it are rejected with a 'Document failed validation' error. While adding rules to existing data, `validationAction: \"warn\"` only logs violations, and `validationLevel: \"moderate\"` skips existing documents that were already invalid.",
+                r'''
+                db.createCollection("orders", {
+                  validator: {
+                    $jsonSchema: {
+                      bsonType: "object",
+                      required: ["customerId", "items", "total", "status"],
+                      properties: {
+                        customerId: { bsonType: "objectId" },
+                        items: { bsonType: "array", minItems: 1 },
+                        total: { bsonType: ["double", "int", "decimal"], minimum: 0 },
+                        status: { enum: ["pending", "paid", "shipped", "cancelled"] }
+                      }
+                    }
+                  },
+                  validationAction: "error"
+                })
+
+                db.orders.insertOne({ customerId: ObjectId(), items: [], total: -5, status: "lost" })
+                // MongoServerError: Document failed validation
+                ''',
+                "mongosh",
+            ),
+            section(
+                "TTL indexes",
+                "A TTL index on a date field makes MongoDB delete each document a fixed time after that date. A background task removes expired documents about once a minute, so deletion isn't instant. It's ideal for sessions, password-reset tokens, caches and temporary logs. With `expireAfterSeconds: 0`, each document expires at the exact time stored in its field.",
+                r'''
+                // Sessions disappear 30 minutes after their last activity
+                db.sessions.createIndex({ lastSeen: 1 }, { expireAfterSeconds: 1800 })
+
+                // Each reset token expires at its own expiresAt time
+                db.resetTokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 })
+                db.resetTokens.insertOne({ userId: 42, token: "abc", expiresAt: new Date(Date.now() + 15 * 60 * 1000) })
+                ''',
+                "mongosh",
+            ),
+            section(
+                "Change streams",
+                "A change stream is a live feed of changes to a collection, a database or a whole deployment. It's built on the replica set's operation log, so it needs a replica set (or Atlas), not a standalone server. Filter it with an aggregation pipeline, and save each event's resume token so that a restarted consumer continues exactly where it stopped.",
+                r'''
+                # pip install pymongo   (change streams need a replica set: Atlas, or mongod --replSet rs0)
+                from pymongo import MongoClient
+
+                client = MongoClient("mongodb://localhost:27017/?replicaSet=rs0")
+                orders = client.shop.orders
+
+                pipeline = [{"$match": {"operationType": "update",
+                                        "updateDescription.updatedFields.status": "paid"}}]
+                resume_token = load_saved_token()                   # None the first time
+
+                with orders.watch(pipeline, full_document="updateLookup", resume_after=resume_token) as stream:
+                    for change in stream:
+                        order = change["fullDocument"]
+                        print("paid:", order["_id"], order["total"])     # e.g. send a receipt
+                        save_token(change["_id"])                         # resume from here after a restart
+                ''',
+            ),
+        ],
+        [
+            "`$jsonSchema` validators enforce required fields, types and allowed values at the database.",
+            "Use `validationAction: \"warn\"` and `validationLevel: \"moderate\"` while introducing rules to existing data.",
+            "TTL indexes delete expired documents automatically, about once a minute.",
+            "Change streams need a replica set; persist resume tokens to survive restarts.",
+            "Change streams power cache invalidation, search indexing and event-driven workflows.",
+        ],
+        r'''
+        use shop
+
+        // 1. Validation on orders
+        db.createCollection("orders", {
+          validator: { $jsonSchema: {
+            bsonType: "object",
+            required: ["customerId", "items", "total", "status", "createdAt"],
+            properties: {
+              customerId: { bsonType: "objectId" },
+              items: {
+                bsonType: "array", minItems: 1,
+                items: { bsonType: "object", required: ["sku", "qty"],
+                         properties: { sku: { bsonType: "string" }, qty: { bsonType: "int", minimum: 1 } } }
+              },
+              total: { bsonType: ["double", "int", "decimal"], minimum: 0 },
+              status: { enum: ["pending", "paid", "shipped", "cancelled"] },
+              createdAt: { bsonType: "date" }
+            }
+          } }
+        })
+
+        try {
+          db.orders.insertOne({ customerId: ObjectId(), items: [], total: -5, status: "lost", createdAt: new Date() })
+        } catch (error) {
+          print("rejected:", error.errmsg)                 // Document failed validation
+        }
+        db.orders.insertOne({ customerId: ObjectId(), items: [{ sku: "PEN-1", qty: NumberInt(2) }],
+                              total: 4.5, status: "pending", createdAt: new Date() })
+
+        // 2. Expire sessions 30 minutes after lastSeen
+        db.sessions.createIndex({ lastSeen: 1 }, { expireAfterSeconds: 1800 })
+        db.sessions.insertOne({ userId: 1, lastSeen: new Date() })
+
+        // 3. Watch for orders becoming paid (run this in a second shell; it needs a replica set)
+        const stream = db.orders.watch([
+          { $match: { operationType: "update", "updateDescription.updatedFields.status": "paid" } }
+        ], { fullDocument: "updateLookup" })
+        while (stream.hasNext()) {
+          const change = stream.next()
+          print("paid order", change.fullDocument._id, change.fullDocument.total)
+        }
+        // In the first shell: db.orders.updateOne({ status: "pending" }, { $set: { status: "paid" } })
+        ''',
+        [
+            question("What happens when you insert a document that breaks a `$jsonSchema` validator with `validationAction: \"error\"`?",
+                     ["It's stored with a warning", "The insert is rejected with 'Document failed validation'", "MongoDB fixes the fields", "The collection is locked"], 1,
+                     "With the error action, invalid writes fail; the warn action would only log them."),
+            question("How precisely does a TTL index delete expired documents?",
+                     ["Exactly at the expiry millisecond", "Through a background task that runs about every 60 seconds", "Only when the server restarts", "Only when you call deleteMany"], 1,
+                     "Expired documents can survive for up to a minute or so, so don't rely on TTL for exact timing."),
+            question("Why store a change stream's resume token?",
+                     ["To authenticate", "So that a restarted consumer can continue after the last processed event without missing changes", "To encrypt events", "To make the stream faster"], 1,
+                     "Resuming from the token replays everything after it, as long as it's still in the operation log."),
+        ],
+        solution_language="mongosh",
+    ),
+    "mongo-search": lesson(
+        "MongoDB can search more than exact field values. Text indexes match words and score relevance, 2dsphere indexes answer 'what's near here?', and on Atlas, Search and Vector Search add full search-engine features and semantic search over embeddings, on the same data.",
+        [
+            section(
+                "Text indexes",
+                "A text index tokenises and stems string fields. Query it with `$text: { $search: ... }`: separate words are OR-ed, a quoted phrase must match exactly, and `-word` excludes. Sort by `{ $meta: \"textScore\" }` for relevance. A collection can have only one text index, so list every searchable field (with weights) in it.",
+                r'''
+                db.products.createIndex(
+                  { name: "text", description: "text" },
+                  { weights: { name: 5, description: 1 }, name: "product_text" }
+                )
+
+                db.products.find(
+                  { $text: { $search: "wireless \"noise cancelling\" -kids" } },
+                  { name: 1, score: { $meta: "textScore" } }
+                ).sort({ score: { $meta: "textScore" } }).limit(5)
+                ''',
+                "mongosh",
+            ),
+            section(
+                "Geospatial queries",
+                "Store locations as GeoJSON points, with coordinates in `[longitude, latitude]` order (reversing them is a common mistake), and create a `2dsphere` index. `$near` returns documents sorted by distance, and `$geoWithin` finds those inside an area. In a pipeline, `$geoNear` must be the first stage and can output each distance.",
+                r'''
+                db.stores.insertMany([
+                  { name: "Central", location: { type: "Point", coordinates: [-0.1276, 51.5072] } },
+                  { name: "Camden",  location: { type: "Point", coordinates: [-0.1426, 51.5390] } },
+                  { name: "Croydon", location: { type: "Point", coordinates: [-0.0982, 51.3762] } }
+                ])
+                db.stores.createIndex({ location: "2dsphere" })
+
+                db.stores.find({
+                  location: { $near: { $geometry: { type: "Point", coordinates: [-0.13, 51.51] }, $maxDistance: 5000 } }
+                })                                                    // within 5 km, nearest first
+
+                db.stores.aggregate([
+                  { $geoNear: { near: { type: "Point", coordinates: [-0.13, 51.51] }, distanceField: "metres", spherical: true } },
+                  { $limit: 2 },
+                  { $project: { name: 1, metres: { $round: ["$metres", 0] } } }
+                ])
+                ''',
+                "mongosh",
+            ),
+            section(
+                "Atlas Search and Vector Search",
+                "On MongoDB Atlas, `$search` (built on Apache Lucene) adds fuzzy matching, autocomplete, facets and better relevance. `$vectorSearch` finds documents whose embedding vectors are closest to a query vector: semantic search, and the retrieval step of RAG. Both use search indexes defined separately from normal indexes. The application creates the query embedding with the same model it used for the documents.",
+                r'''
+                // Vector search index (create it in Atlas, or with db.products.createSearchIndex):
+                // { "fields": [ { "type": "vector", "path": "embedding", "numDimensions": 1536, "similarity": "cosine" } ] }
+
+                db.products.aggregate([
+                  {
+                    $vectorSearch: {
+                      index: "product_vectors",
+                      path: "embedding",
+                      queryVector: queryEmbedding,          // from your embedding model
+                      numCandidates: 200,                   // how widely the approximate search looks
+                      limit: 5
+                    }
+                  },
+                  { $project: { name: 1, score: { $meta: "vectorSearchScore" } } }
+                ])
+                ''',
+                "mongosh",
+            ),
+        ],
+        [
+            "One text index per collection: include every searchable field, with weights.",
+            "Sort text results by `{ $meta: \"textScore\" }`.",
+            "GeoJSON coordinates are `[longitude, latitude]`; index them with `2dsphere`.",
+            "`$geoNear` must be the first stage of a pipeline.",
+            "Atlas `$search` adds fuzzy matching and autocomplete; `$vectorSearch` adds semantic search over embeddings.",
+        ],
+        r'''
+        use shop
+
+        db.products.insertMany([
+          { name: "Wireless Headphones", description: "Noise cancelling over-ear headphones with 30h battery", price: 199 },
+          { name: "Kids Headphones", description: "Volume-limited wireless headphones for children", price: 39 },
+          { name: "Bluetooth Speaker", description: "Portable wireless speaker, waterproof", price: 79 }
+        ])
+        db.products.createIndex({ name: "text", description: "text" }, { weights: { name: 5, description: 1 } })
+
+        // Relevance-sorted search that excludes products for kids
+        db.products.find(
+          { $text: { $search: "wireless headphones -kids" } },
+          { _id: 0, name: 1, score: { $meta: "textScore" } }
+        ).sort({ score: { $meta: "textScore" } })
+
+        // The three stores nearest to a customer
+        db.stores.insertMany([
+          { name: "Central", location: { type: "Point", coordinates: [-0.1276, 51.5072] } },
+          { name: "Camden", location: { type: "Point", coordinates: [-0.1426, 51.5390] } },
+          { name: "Croydon", location: { type: "Point", coordinates: [-0.0982, 51.3762] } },
+          { name: "Richmond", location: { type: "Point", coordinates: [-0.3037, 51.4613] } }
+        ])
+        db.stores.createIndex({ location: "2dsphere" })
+        db.stores.aggregate([
+          { $geoNear: { near: { type: "Point", coordinates: [-0.13, 51.51] }, distanceField: "metres", spherical: true } },
+          { $limit: 3 },
+          { $project: { _id: 0, name: 1, km: { $round: [{ $divide: ["$metres", 1000] }, 1] } } }
+        ])
+
+        // Semantic search on Atlas, after creating a vector index named "product_vectors":
+        // db.products.aggregate([
+        //   { $vectorSearch: { index: "product_vectors", path: "embedding",
+        //                      queryVector: embed("headphones for long flights"), numCandidates: 100, limit: 3 } },
+        //   { $project: { name: 1, score: { $meta: "vectorSearchScore" } } }
+        // ])
+        ''',
+        [
+            question("In GeoJSON, in what order are a point's coordinates?",
+                     ["[latitude, longitude]", "[longitude, latitude]", "Either order", "[x, y, z] only"], 1,
+                     "GeoJSON uses longitude first, like x before y on a map."),
+            question("How many text indexes can a MongoDB collection have?",
+                     ["One", "One per field", "Unlimited", "Three"], 0,
+                     "Only one text index per collection, but it can cover many fields, each with its own weight."),
+            question("What does `$vectorSearch` compare?",
+                     ["Exact words", "Embedding vectors, to find the documents nearest in meaning", "GeoJSON points", "Index sizes"], 1,
+                     "Vector search finds semantically similar documents even when they share no words with the query."),
+        ],
+        solution_language="mongosh",
+    ),
 }

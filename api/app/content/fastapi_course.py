@@ -784,4 +784,401 @@ CONTENT = {
                      "`--reload` watches files and restarts the server; it's slow and meant for development."),
         ],
     ),
+    "fastapi-auth": lesson(
+        "FastAPI's security tools plug authentication into dependency injection. A login route verifies a hashed password and issues a signed, short-lived JWT, and a reusable dependency validates that token on every protected route.",
+        [
+            section(
+                "Hash passwords and issue a token",
+                "Never store plain passwords. Hash them with a deliberately slow algorithm such as Argon2 (the `pwdlib` package) and check them with its `verify` method. When a login succeeds, issue a JSON Web Token (JWT): a signed JSON payload holding the user's ID (`sub`) and an expiry time (`exp`).\n\n"
+                "Anyone can read a JWT's payload; the signature only proves it wasn't changed. So never put secrets in it, and keep tokens short-lived.",
+                r'''
+                # pip install "fastapi[standard]" pyjwt "pwdlib[argon2]"
+                from datetime import datetime, timedelta, timezone
+
+                import jwt
+                from pwdlib import PasswordHash
+
+                SECRET_KEY = "dev-only-change-me-use-a-long-random-value"   # load from the environment in real code
+                ALGORITHM = "HS256"
+                password_hash = PasswordHash.recommended()     # Argon2
+
+                hashed = password_hash.hash("correct horse")
+                print(password_hash.verify("correct horse", hashed), password_hash.verify("wrong", hashed))   # True False
+
+
+                def create_access_token(user_id: str, minutes: int = 15) -> str:
+                    expires = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+                    return jwt.encode({"sub": user_id, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM)
+
+
+                token = create_access_token("alice")
+                print(jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])["sub"])   # alice
+                ''',
+            ),
+            section(
+                "The login route",
+                "`OAuth2PasswordRequestForm` reads the standard `username` and `password` form fields. `OAuth2PasswordBearer(tokenUrl=...)` extracts the `Authorization: Bearer <token>` header in protected routes and adds an Authorize button to `/docs`. Return the same 401 for an unknown user and a wrong password, so attackers can't discover which usernames exist.",
+                r'''
+                from typing import Annotated
+
+                from fastapi import Depends, FastAPI, HTTPException, status
+                from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+
+                app = FastAPI()
+                oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+                USERS = {
+                    "alice": {"hash": password_hash.hash("correct horse"), "role": "admin"},
+                    "bob": {"hash": password_hash.hash("hunter2"), "role": "member"},
+                }
+
+
+                @app.post("/token")
+                def login(form: Annotated[OAuth2PasswordRequestForm, Depends()]) -> dict:
+                    user = USERS.get(form.username)
+                    if not user or not password_hash.verify(form.password, user["hash"]):
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect username or password",
+                                            headers={"WWW-Authenticate": "Bearer"})
+                    return {"access_token": create_access_token(form.username), "token_type": "bearer"}
+                ''',
+            ),
+            section(
+                "Protect routes with a dependency",
+                "A `get_current_user` dependency decodes the token, which checks both the signature and the expiry, and loads the user. Routes simply declare it as a parameter. Authorization, such as 'admins only', is another small dependency built on top. An expired or tampered token raises `jwt.InvalidTokenError`, which you turn into a 401.",
+                r'''
+                def get_current_user(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
+                    try:
+                        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+                    except jwt.InvalidTokenError:
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token",
+                                            headers={"WWW-Authenticate": "Bearer"}) from None
+                    username = payload.get("sub")
+                    if username not in USERS:
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User no longer exists")
+                    return {"username": username, "role": USERS[username]["role"]}
+
+
+                CurrentUser = Annotated[dict, Depends(get_current_user)]
+
+
+                def require_admin(user: CurrentUser) -> dict:
+                    if user["role"] != "admin":
+                        raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only")
+                    return user
+
+
+                @app.get("/me")
+                def me(user: CurrentUser) -> dict:
+                    return user
+
+
+                @app.get("/admin/stats")
+                def stats(admin: Annotated[dict, Depends(require_admin)]) -> dict:
+                    return {"users": len(USERS)}
+                ''',
+            ),
+        ],
+        [
+            "Hash passwords with Argon2 or bcrypt; never store or log them in plain text.",
+            "A JWT is signed, not encrypted: keep payloads small and non-secret, and tokens short-lived.",
+            "`OAuth2PasswordBearer` extracts the bearer token and documents the scheme in `/docs`.",
+            "Authentication (401: who are you?) and authorization (403: are you allowed?) are separate dependencies.",
+            "Load a long, random `SECRET_KEY` (at least 32 bytes, e.g. from `secrets.token_urlsafe(32)`) from the environment, and rotate it if it ever leaks.",
+        ],
+        r'''
+        from datetime import datetime, timedelta, timezone
+        from typing import Annotated
+
+        import jwt
+        from fastapi import Depends, FastAPI, HTTPException, status
+        from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+        from fastapi.testclient import TestClient
+        from pwdlib import PasswordHash
+
+        SECRET_KEY, ALGORITHM = "test-only-secret-at-least-32-bytes-long", "HS256"
+        hasher = PasswordHash.recommended()
+        USERS = {
+            "alice": {"hash": hasher.hash("correct horse"), "role": "admin"},
+            "bob": {"hash": hasher.hash("hunter2"), "role": "member"},
+        }
+        app = FastAPI()
+        oauth2_scheme = OAuth2PasswordBearer(tokenUrl="token")
+        BEARER = {"WWW-Authenticate": "Bearer"}
+
+
+        def create_token(username: str, minutes: int = 15) -> str:
+            expires = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+            return jwt.encode({"sub": username, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM)
+
+
+        @app.post("/token")
+        def login(form: Annotated[OAuth2PasswordRequestForm, Depends()]) -> dict:
+            user = USERS.get(form.username)
+            if not user or not hasher.verify(form.password, user["hash"]):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect username or password", BEARER)
+            return {"access_token": create_token(form.username), "token_type": "bearer"}
+
+
+        def current_user(token: Annotated[str, Depends(oauth2_scheme)]) -> dict:
+            try:
+                username = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])["sub"]
+            except (jwt.InvalidTokenError, KeyError):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token", BEARER) from None
+            if username not in USERS:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Unknown user", BEARER)
+            return {"username": username, "role": USERS[username]["role"]}
+
+
+        def admin_user(user: Annotated[dict, Depends(current_user)]) -> dict:
+            if user["role"] != "admin":
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "Admins only")
+            return user
+
+
+        @app.get("/me")
+        def me(user: Annotated[dict, Depends(current_user)]) -> dict:
+            return user
+
+
+        @app.get("/admin")
+        def admin(user: Annotated[dict, Depends(admin_user)]) -> dict:
+            return {"message": f"welcome, {user['username']}"}
+
+
+        client = TestClient(app)
+
+
+        def login_as(username: str, password: str) -> dict:
+            response = client.post("/token", data={"username": username, "password": password})
+            return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+        assert client.post("/token", data={"username": "bob", "password": "nope"}).status_code == 401
+        assert client.get("/me").status_code == 401                                  # no token
+        assert client.get("/me", headers=login_as("bob", "hunter2")).json()["role"] == "member"
+        assert client.get("/admin", headers=login_as("bob", "hunter2")).status_code == 403
+        assert client.get("/admin", headers=login_as("alice", "correct horse")).status_code == 200
+        expired = {"Authorization": f"Bearer {create_token('alice', minutes=-1)}"}
+        assert client.get("/me", headers=expired).status_code == 401
+        print("all checks passed")
+        ''',
+        [
+            question("What does a JWT's signature guarantee?",
+                     ["The payload is encrypted", "The payload hasn't been changed since the server signed it", "The user's password is correct", "The token can't be stolen"], 1,
+                     "Signing proves integrity and origin. Anyone can still read the payload, so keep secrets out of it."),
+            question("A logged-in member calls an admin-only route. Which status code fits?",
+                     ["401 Unauthorized", "403 Forbidden", "404 Not Found", "400 Bad Request"], 1,
+                     "They're authenticated but not allowed. 401 means the server doesn't know who you are."),
+            question("Why give access tokens a short expiry, such as 15 minutes?",
+                     ["JWTs can't hold longer times", "A stolen token is only useful briefly, and stateless tokens are hard to revoke", "To save memory", "Browsers delete them anyway"], 1,
+                     "The server doesn't store issued JWTs, so short lifetimes (plus refresh tokens) limit the damage from a leak."),
+        ],
+    ),
+    "fastapi-sqlalchemy": lesson(
+        "SQLAlchemy maps Python classes to tables and builds SQL for you, while still letting you see and control the queries. Alembic versions your schema: every change is a migration script that you review, commit and apply in order.",
+        [
+            section(
+                "Models and sessions (SQLAlchemy 2.0 style)",
+                "Declare tables as classes with typed `Mapped[...]` attributes. A `Session` tracks the objects you add or load and writes them in one transaction when you call `commit()`. Query with `select()`; `session.scalars(...)` returns model objects or single columns.",
+                r'''
+                # pip install sqlalchemy
+                from sqlalchemy import ForeignKey, String, create_engine, select
+                from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+
+
+                class Base(DeclarativeBase):
+                    pass
+
+
+                class Author(Base):
+                    __tablename__ = "authors"
+                    id: Mapped[int] = mapped_column(primary_key=True)
+                    name: Mapped[str] = mapped_column(String(100), unique=True)
+                    books: Mapped[list["Book"]] = relationship(back_populates="author")
+
+
+                class Book(Base):
+                    __tablename__ = "books"
+                    id: Mapped[int] = mapped_column(primary_key=True)
+                    title: Mapped[str] = mapped_column(String(200))
+                    author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
+                    author: Mapped[Author] = relationship(back_populates="books")
+
+
+                engine = create_engine("sqlite:///library.db", echo=False)   # echo=True prints every SQL statement
+                Base.metadata.create_all(engine)       # fine for a demo; use Alembic migrations in real apps
+
+                with Session(engine) as session:
+                    ada = Author(name="Ada Lovelace", books=[Book(title="Notes on the Analytical Engine")])
+                    session.add(ada)
+                    session.commit()
+                    titles = session.scalars(
+                        select(Book.title).join(Book.author).where(Author.name == "Ada Lovelace")
+                    ).all()
+                    print(titles)       # ['Notes on the Analytical Engine']
+                ''',
+            ),
+            section(
+                "Avoid the N+1 query problem",
+                "Reading `author.books` inside a loop lazily runs one query per author: one query for the authors plus N more for their books. Load related rows up front with `selectinload` (one extra query for all of them) or with a join. Turn on `echo=True` in development to see exactly which SQL runs.",
+                r'''
+                from sqlalchemy.orm import selectinload
+
+                with Session(engine) as session:
+                    authors = session.scalars(select(Author).options(selectinload(Author.books))).all()
+                    for author in authors:                      # no extra query per author
+                        print(author.name, [book.title for book in author.books])
+                ''',
+            ),
+            section(
+                "Sessions in FastAPI, and migrations with Alembic",
+                "Give each request its own session with a `yield` dependency, so it's always closed. For schema changes, `alembic revision --autogenerate -m \"...\"` compares your models with the database and writes a migration script. Review it, because autogenerate misses renames (it sees them as a drop plus an add) and some constraints. Then commit it and run `alembic upgrade head` when you deploy.",
+                r'''
+                from typing import Annotated
+
+                from fastapi import Depends, FastAPI, HTTPException
+                from pydantic import BaseModel
+
+                app = FastAPI()
+
+
+                def get_session():
+                    with Session(engine) as session:
+                        yield session
+
+
+                SessionDep = Annotated[Session, Depends(get_session)]
+
+
+                class BookIn(BaseModel):
+                    title: str
+                    author_id: int
+
+
+                @app.post("/books", status_code=201)
+                def create_book(data: BookIn, session: SessionDep) -> dict:
+                    if session.get(Author, data.author_id) is None:
+                        raise HTTPException(404, "Author not found")
+                    book = Book(title=data.title, author_id=data.author_id)
+                    session.add(book)
+                    session.commit()
+                    return {"id": book.id, "title": book.title}
+
+                # In a terminal:
+                #   alembic init migrations        # once: creates alembic.ini and migrations/
+                #   (in migrations/env.py set target_metadata = Base.metadata; set the URL in alembic.ini)
+                #   alembic revision --autogenerate -m "add published_year to books"
+                #   alembic upgrade head           # apply; 'alembic downgrade -1' steps back
+                ''',
+            ),
+        ],
+        [
+            "Declare models with `Mapped[...]` and `mapped_column`; query with `select()`.",
+            "A `Session` is a unit of work: one per request, committed once.",
+            "Watch for N+1 queries; use `selectinload` or joins, and `echo=True` to see the SQL.",
+            "Manage schema changes with Alembic migrations, and review autogenerated scripts.",
+        ],
+        r'''
+        from typing import Annotated
+
+        from fastapi import Depends, FastAPI, HTTPException
+        from fastapi.testclient import TestClient
+        from pydantic import BaseModel
+        from sqlalchemy import ForeignKey, String, create_engine, select
+        from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+        from sqlalchemy.pool import StaticPool
+
+
+        class Base(DeclarativeBase):
+            pass
+
+
+        class Author(Base):
+            __tablename__ = "authors"
+            id: Mapped[int] = mapped_column(primary_key=True)
+            name: Mapped[str] = mapped_column(String(100), unique=True)
+            books: Mapped[list["Book"]] = relationship(back_populates="author")
+
+
+        class Book(Base):
+            __tablename__ = "books"
+            id: Mapped[int] = mapped_column(primary_key=True)
+            title: Mapped[str] = mapped_column(String(200))
+            published_year: Mapped[int | None]              # the column the migration adds
+            author_id: Mapped[int] = mapped_column(ForeignKey("authors.id"))
+            author: Mapped[Author] = relationship(back_populates="books")
+
+
+        # One shared in-memory database for the demo; use a file or a PostgreSQL URL in real apps.
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        app = FastAPI()
+
+
+        def get_session():
+            with Session(engine) as session:
+                yield session
+
+
+        SessionDep = Annotated[Session, Depends(get_session)]
+
+
+        class BookIn(BaseModel):
+            title: str
+            author_id: int
+            published_year: int | None = None
+
+
+        @app.post("/authors", status_code=201)
+        def create_author(name: str, session: SessionDep) -> dict:
+            author = Author(name=name)
+            session.add(author)
+            session.commit()
+            return {"id": author.id, "name": author.name}
+
+
+        @app.post("/books", status_code=201)
+        def create_book(data: BookIn, session: SessionDep) -> dict:
+            if session.get(Author, data.author_id) is None:
+                raise HTTPException(404, "Author not found")
+            book = Book(**data.model_dump())
+            session.add(book)
+            session.commit()
+            return {"id": book.id, "title": book.title}
+
+
+        @app.get("/authors/{author_id}/books")
+        def author_books(author_id: int, session: SessionDep) -> list[dict]:
+            books = session.scalars(select(Book).where(Book.author_id == author_id).order_by(Book.title))
+            return [{"id": b.id, "title": b.title, "published_year": b.published_year} for b in books]
+
+
+        client = TestClient(app)
+        author_id = client.post("/authors", params={"name": "Ada Lovelace"}).json()["id"]
+        created = client.post("/books", json={"title": "Sketch of the Analytical Engine",
+                                              "author_id": author_id, "published_year": 1843})
+        assert created.status_code == 201
+        assert client.post("/books", json={"title": "Ghost", "author_id": 999}).status_code == 404
+        assert client.get(f"/authors/{author_id}/books").json()[0]["published_year"] == 1843
+        print("all checks passed")
+
+        # The Alembic migration that adds the column (migrations/versions/xxxx_add_published_year.py):
+        #
+        # def upgrade() -> None:
+        #     op.add_column("books", sa.Column("published_year", sa.Integer(), nullable=True))
+        #
+        # def downgrade() -> None:
+        #     op.drop_column("books", "published_year")
+        ''',
+        [
+            question("What is the N+1 query problem?",
+                     ["Running one query that returns N+1 rows", "Loading a list with 1 query, then lazily loading related rows with one query per item", "An off-by-one error in pagination", "Opening N+1 database connections"], 1,
+                     "Lazy loading inside a loop multiplies queries; eager loading such as `selectinload` fixes it."),
+            question("Why review an autogenerated Alembic migration before committing it?",
+                     ["Alembic writes SQL for every database at once", "Autogenerate can misread changes; a column rename looks like a drop plus an add, which would delete data", "Migrations only run once", "It deletes your models"], 1,
+                     "Autogenerate compares schemas, not intent, so check every operation it writes."),
+            question("Where should a FastAPI app create SQLAlchemy sessions?",
+                     ["Once at import time, shared by all requests", "In a `yield` dependency, one per request", "Inside every model class", "In the browser"], 1,
+                     "A per-request session keeps transactions isolated, and the `yield` dependency guarantees it's closed."),
+        ],
+    ),
 }

@@ -217,6 +217,58 @@ h1 span { color: var(--green); }
 .interview-lesson h3 a:hover { color: var(--green); text-decoration: underline; }
 .interview-module { border-top: 1px solid var(--border); padding-top: 20px; }
 
+/* Lists inside lesson text and answers */
+.lesson-block ul, .lesson-block ol { margin: 0 0 12px; padding-left: 24px; }
+.lesson-block li { margin-bottom: 4px; }
+
+/* Interview problems */
+.course-links { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.problems-crosslink { margin: 6px 0 0; font-size: 15px; }
+.problems-crosslink a { color: var(--green); font-weight: 700; text-decoration: none; }
+.problems-crosslink a:hover { text-decoration: underline; }
+.difficulty { display: inline-block; padding: 1px 8px; border-radius: 5px; font: 700 12px 'DM Sans', sans-serif; letter-spacing: .3px; white-space: nowrap; }
+.difficulty.easy { background: #e6f4ec; color: #23704b; }
+.difficulty.medium { background: #fbf1dc; color: #8a5a00; }
+.difficulty.hard { background: #fbe7e4; color: #a2392d; }
+.tag { display: inline-block; padding: 1px 8px; border-radius: 5px; background: #f0f3f1; color: #5d6965; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.solved-mark { color: var(--green); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.problem-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.filter-button { border: 1px solid #d5e1db; background: white; color: var(--ink); border-radius: 999px; padding: 7px 14px; font-size: 14.5px; font-weight: 600; }
+.filter-button span { color: var(--muted); font-weight: 500; margin-left: 3px; }
+.filter-button:hover { background: #f7fbf9; }
+.filter-button.active { background: var(--green); border-color: var(--green); color: white; }
+.filter-button.active span { color: #d6ebe2; }
+.problem-category { border-top: 1px solid var(--border); padding-top: 20px; margin-top: 26px; }
+.problem-item { border: 1px solid #dfe6e2; border-radius: 10px; background: white; margin-top: 10px; scroll-margin-top: 16px; }
+.problem-item[open] { border-color: #b9d3c7; box-shadow: 0 4px 16px #344c350d; }
+.problem-item.solved { background: #fbfdfc; }
+.problem-item summary { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; cursor: pointer; list-style: none; }
+.problem-item summary::-webkit-details-marker { display: none; }
+.problem-item summary:hover { background: #f7fbf9; border-radius: 10px; }
+.problem-item[open] .iq-toggle::after { content: '−'; }
+.problem-number { flex: 0 0 auto; min-width: 30px; height: 26px; display: grid; place-items: center; margin-top: 1px; border-radius: 7px; background: #edf3ef; color: var(--green); font: 700 13px Manrope, sans-serif; }
+.problem-heading { flex: 1; display: grid; gap: 5px; }
+.problem-title { font: 700 17px/1.4 Manrope, sans-serif; color: var(--ink); }
+.problem-meta { display: flex; flex-wrap: wrap; gap: 6px; }
+.problem-body { padding: 4px 20px 16px 58px; }
+.problem-body .code-label span { text-transform: capitalize; }
+.hint-list { list-style: none; padding: 0 !important; margin: 14px 0 0 !important; display: grid; gap: 8px; }
+.hint-list li { margin: 0; padding: 10px 14px; border-radius: 8px; background: #fdf8ec; border-left: 3px solid #e0b75a; font-size: 16px !important; }
+.hint-number { display: block; color: #8a5a00; font-size: 12px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; }
+.problem-actions { display: flex; flex-wrap: wrap; gap: 9px; margin: 16px 0 4px; }
+.problem-solved { padding: 10px 15px; font-size: 15px; }
+.problem-solved.is-complete { background: var(--green-pale); color: var(--green-dark); }
+.problem-solved.is-complete:hover { background: #dcebe4; }
+.problem-solution { margin-top: 14px; border-top: 1px dashed #c9dad2; padding-top: 4px; }
+.solution-section h4 { font: 700 17.5px Manrope, sans-serif; margin: 18px 0 8px; color: var(--green-dark); }
+.problem-lessons { margin-top: 16px !important; font-size: 14.5px !important; color: var(--muted) !important; }
+.problem-lessons a { color: var(--green); font-weight: 600; text-decoration: none; }
+.problem-lessons a:hover { text-decoration: underline; }
+.problem-links { list-style: none; padding: 0 !important; display: grid; gap: 8px; }
+.problem-links li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0; padding: 10px 14px; border: 1px solid #dfe6e2; border-radius: 9px; }
+.problem-links a { color: var(--ink); font-weight: 600; text-decoration: none; }
+.problem-links a:hover { color: var(--green); text-decoration: underline; }
+
 @media (min-width: 1500px) { .layout { padding: 0 7%; } }
 @media (max-width: 1100px) {
   .layout { padding: 0 4%; }
@@ -253,6 +305,9 @@ h1 span { color: var(--green); }
   .code-block code { font-size: 14px; }
   .lesson-footer { flex-direction: column; align-items: stretch; }
   .interview-answer { padding-left: 16px; }
+  .problem-body { padding: 4px 14px 14px; }
+  .problem-item summary { padding: 12px 12px; gap: 9px; }
+  .problem-actions > button { flex: 1 1 auto; }
   .interview .block-heading { flex-direction: column; }
 }
 

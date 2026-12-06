@@ -1448,4 +1448,224 @@ CONTENT = {
                      "Most wrong answers come from edge cases that the first example doesn't cover."),
         ],
     ),
+    "dsa-prefix-monotonic": lesson(
+        "Prefix sums turn any range-sum query into one subtraction, and a monotonic stack finds the next greater or smaller element for every position in a single pass. Both turn O(n²) re-scanning into O(n).",
+        [
+            section(
+                "Prefix sums",
+                "Store running totals: `prefix[i]` is the sum of the first i items, with `prefix[0] = 0`. The sum of `items[i:j]` is then `prefix[j] - prefix[i]`, which is O(1) per query after O(n) set-up. `itertools.accumulate` builds the running totals for you.",
+                r'''
+                from itertools import accumulate
+
+                sales = [3, 1, 4, 1, 5, 9, 2]
+                prefix = [0, *accumulate(sales)]          # [0, 3, 4, 8, 9, 14, 23, 25]
+
+
+                def range_sum(i: int, j: int) -> int:
+                    """Sum of sales[i:j] in O(1)."""
+                    return prefix[j] - prefix[i]
+
+
+                print(range_sum(2, 5))       # 4 + 1 + 5 = 10
+                print(range_sum(0, 7))       # 25: everything
+                ''',
+            ),
+            section(
+                "Prefix sums with a hash map",
+                "Many 'subarray' questions become dictionary lookups. A subarray `items[i:j]` sums to k exactly when `prefix[i] == prefix[j] - k`, so while you walk the list, count how often each prefix sum has appeared. This works with negative numbers, which break the sliding-window technique.",
+                r'''
+                def count_subarrays(items: list[int], k: int) -> int:
+                    seen = {0: 1}                 # prefix sum -> times seen (the empty prefix once)
+                    total = count = 0
+                    for x in items:
+                        total += x
+                        count += seen.get(total - k, 0)
+                        seen[total] = seen.get(total, 0) + 1
+                    return count
+
+
+                print(count_subarrays([1, 2, 3, -2, 2], 3))
+                # 4: [1, 2], [3], [2, 3, -2] and [3, -2, 2]
+                ''',
+            ),
+            section(
+                "Monotonic stacks",
+                "To find, for each element, the next element to its right that is greater, keep a stack of indexes whose answer isn't known yet, with values decreasing from bottom to top. Each new value pops (and answers) every smaller value on top of the stack, then is pushed itself. Every index is pushed and popped at most once, so the whole pass is O(n).",
+                r'''
+                def next_greater(values: list[int]) -> list[int]:
+                    """For each position, the next value to the right that is greater, or -1."""
+                    answer = [-1] * len(values)
+                    stack: list[int] = []                    # indexes; values decrease upwards
+                    for i, value in enumerate(values):
+                        while stack and values[stack[-1]] < value:
+                            answer[stack.pop()] = value
+                        stack.append(i)
+                    return answer
+
+
+                print(next_greater([2, 1, 2, 4, 3]))     # [4, 2, 4, -1, -1]
+                ''',
+            ),
+        ],
+        [
+            "`prefix[j] - prefix[i]` is the sum of `items[i:j]`: build the prefix array once and answer queries in O(1).",
+            "Prefix sums plus a dict count subarrays with a given sum, even with negative numbers.",
+            "A monotonic stack answers next-greater and next-smaller questions in O(n).",
+            "Reach for these patterns when a brute force re-scans the same range again and again.",
+        ],
+        r'''
+        from itertools import accumulate
+
+        sales = [120, 80, 150, 90, 200, 170, 210]
+        prefix = [0, *accumulate(sales)]
+
+
+        def total(start_day: int, end_day: int) -> int:
+            """Total sales from start_day to end_day inclusive (0-based), in O(1)."""
+            return prefix[end_day + 1] - prefix[start_day]
+
+
+        def days_until_higher(values: list[int]) -> list[int]:
+            wait = [0] * len(values)
+            stack: list[int] = []
+            for day, value in enumerate(values):
+                while stack and values[stack[-1]] < value:
+                    earlier = stack.pop()
+                    wait[earlier] = day - earlier
+                stack.append(day)
+            return wait
+
+
+        assert total(0, 6) == sum(sales)
+        assert total(2, 4) == 150 + 90 + 200
+        assert days_until_higher(sales) == [2, 1, 2, 1, 2, 1, 0]
+        print("all checks passed")
+        ''',
+        [
+            question("With `prefix = [0, 3, 4, 8, 9]` for the items `[3, 1, 4, 1]`, what is the sum of `items[1:3]`?",
+                     ["5", "4", "8", "1"], 0,
+                     "`prefix[3] - prefix[1] = 8 - 3 = 5`, which is 1 + 4."),
+            question("Why does a sliding window fail for 'count subarrays that sum to k' when numbers can be negative?",
+                     ["Windows can't shrink", "The sum no longer grows as the window grows, so you can't tell which side to move", "Negative numbers can't be stored in a list", "It doesn't fail"], 1,
+                     "Sliding windows rely on sums changing monotonically as the window grows or shrinks; negative numbers break that."),
+            question("What is the time complexity of finding the next greater element for every item with a monotonic stack?",
+                     ["O(n²)", "O(n log n)", "O(n)", "O(log n)"], 2,
+                     "Each index is pushed once and popped at most once."),
+        ],
+    ),
+    "dsa-bit-manipulation": lesson(
+        "Integers are sequences of bits. Bitwise operators let you pack many true/false flags into one number, test for powers of two in O(1) and enumerate subsets. These tricks appear in interviews and in real systems, from permissions to Bloom filters.",
+        [
+            section(
+                "The operators",
+                "`&` (and), `|` (or), `^` (xor), `~` (not), `<<` and `>>` (shifts). `1 << k` is a number with only bit k set; `x >> k` drops the lowest k bits, which floor-divides by 2ᵏ. `bin(x)` shows the bits and `x.bit_count()` counts the ones (Python 3.10+). Python integers have unlimited size, so `~x` is simply `-x - 1`.",
+                r'''
+                a, b = 0b1100, 0b1010
+                print(bin(a & b), bin(a | b), bin(a ^ b))   # 0b1000 0b1110 0b110
+                print(1 << 4, 40 >> 3)                       # 16 5
+                print(bin(13), (13).bit_count())             # 0b1101 3
+                print(~5)                                    # -6
+                ''',
+            ),
+            section(
+                "Flags in one integer",
+                "Give each flag its own bit. Set a flag with `|`, clear it with `& ~`, toggle it with `^` and test it with `&`. `enum.IntFlag` gives the bits readable names. One integer column can hold dozens of booleans, and checking several flags at once is a single operation.",
+                r'''
+                from enum import IntFlag
+
+
+                class Perm(IntFlag):
+                    READ = 1        # 0b001
+                    WRITE = 2       # 0b010
+                    DELETE = 4      # 0b100
+
+
+                user = Perm.READ | Perm.WRITE
+                print(Perm.WRITE in user, Perm.DELETE in user)     # True False
+                user |= Perm.DELETE                                # grant
+                user &= ~Perm.WRITE                                # revoke
+                print(repr(user), int(user))                       # <Perm.READ|DELETE: 5> 5
+
+                flags = 0
+                flags |= 1 << 3                                    # set bit 3
+                print(bool(flags & (1 << 3)), bin(flags))          # True 0b1000
+                ''',
+            ),
+            section(
+                "Classic tricks",
+                "- `x & (x - 1)` clears the lowest set bit, so `x > 0 and x & (x - 1) == 0` tests for a power of two.\n"
+                "- `x & -x` isolates the lowest set bit.\n"
+                "- `a ^ a == 0` and `a ^ 0 == a`, so XOR-ing a whole list cancels every pair.\n"
+                "- The numbers 0 to 2ⁿ - 1 enumerate every subset of n items: bit i of the number means 'take item i'.",
+                r'''
+                def is_power_of_two(x: int) -> bool:
+                    return x > 0 and x & (x - 1) == 0
+
+
+                def subsets(items: list[str]) -> list[list[str]]:
+                    n = len(items)
+                    return [[items[i] for i in range(n) if mask >> i & 1] for mask in range(1 << n)]
+
+
+                print([x for x in range(20) if is_power_of_two(x)])   # [1, 2, 4, 8, 16]
+                print(12 & -12)                                       # 4: the lowest set bit of 0b1100
+                print(subsets(["a", "b", "c"]))
+                # [[], ['a'], ['b'], ['a', 'b'], ['c'], ['a', 'c'], ['b', 'c'], ['a', 'b', 'c']]
+                ''',
+            ),
+        ],
+        [
+            "`1 << k` builds a mask; `x & mask` tests a bit, `x | mask` sets it and `x & ~mask` clears it.",
+            "`x & (x - 1)` drops the lowest set bit: the core of power-of-two and bit-counting tricks.",
+            "XOR cancels equal values, which finds the odd one out in O(1) space.",
+            "Bitmasks enumerate the 2ⁿ subsets of n items; that's practical up to about n = 20.",
+            "In application code, prefer `enum.IntFlag` for readable flags.",
+        ],
+        r'''
+        READ, WRITE, DELETE, ADMIN = (1 << i for i in range(4))
+
+
+        def grant(perms: int, flag: int) -> int:
+            return perms | flag
+
+
+        def revoke(perms: int, flag: int) -> int:
+            return perms & ~flag
+
+
+        def has(perms: int, flag: int) -> bool:
+            return perms & flag == flag              # all the requested bits are set
+
+
+        def count_set_bits(x: int) -> int:
+            count = 0
+            while x:
+                x &= x - 1                           # clear the lowest set bit
+                count += 1
+            return count
+
+
+        def subsets(items):
+            return [[items[i] for i in range(len(items)) if mask & (1 << i)]
+                    for mask in range(1 << len(items))]
+
+
+        perms = grant(grant(0, READ), WRITE)
+        assert has(perms, READ) and has(perms, READ | WRITE) and not has(perms, DELETE)
+        perms = revoke(perms, WRITE)
+        assert perms == READ
+        assert [count_set_bits(x) for x in (0, 1, 7, 8, 255)] == [0, 1, 3, 1, 8]
+        assert len(subsets(["a", "b", "c", "d"])) == 16
+        print("all checks passed")
+        ''',
+        [
+            question("What is `0b0110 ^ 0b0011`?", ["0b0101", "0b0111", "0b0010", "0b1001"], 0,
+                     "XOR sets the bits that differ: 0110 and 0011 differ in bits 0 and 2, giving 0101."),
+            question("Which expression is true exactly when a positive integer x is a power of two?",
+                     ["`x & (x - 1) == 0`", "`x | 1 == x`", "`x >> 1 == 0`", "`x ^ x == 0`"], 0,
+                     "A power of two has a single set bit, and `x & (x - 1)` clears it, leaving 0."),
+            question("How many subsets does a bitmask loop over `range(1 << n)` produce for n = 5?", ["5", "10", "25", "32"], 3,
+                     "2⁵ = 32: every combination of in-or-out choices for 5 items."),
+        ],
+    ),
 }
