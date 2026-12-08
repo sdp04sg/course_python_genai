@@ -130,6 +130,7 @@ def test_courses_and_progress_are_available_and_persisted(tmp_path):
             "postgres",
             "mongodb",
             "typescript",
+            "react",
             "docker",
             "system-design",
             "genai",
@@ -158,7 +159,7 @@ def test_curriculum_lessons_are_complete_and_ids_are_unique():
                 assert lesson["minutes"] > 0
                 lesson_ids.append(lesson["id"])
     assert len(lesson_ids) == len(set(lesson_ids))
-    assert len(lesson_ids) == 151
+    assert len(lesson_ids) == 169
 
 
 def test_every_lesson_has_a_tutorial_and_a_valid_quiz():
@@ -205,6 +206,7 @@ def test_course_interview_endpoint_groups_questions_by_lesson(tmp_path):
             ("backend", "Server-Side Fundamentals", 11),
             ("mongodb", "MongoDB and NoSQL", 11),
             ("system-design", "System Design", 16),
+            ("react", "React from Basics to Advanced", 18),
         ]:
             body = client.get(f"/api/courses/{course_id}/interview").json()
             assert body["course_title"] == title
@@ -303,7 +305,7 @@ def test_interview_problems_are_complete_and_ids_are_unique():
     assert len(problem_ids) == len(set(problem_ids))
     # Solved problems share the progress table with lessons, so ids must not collide.
     assert not set(problem_ids) & lesson_ids
-    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 46, "system-design": 19}
+    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 46, "react": 10, "system-design": 19}
 
     for item in (item for problems in COURSE_PROBLEMS.values() for item in problems):
         assert item["title"] and item["category"] and item["prompt"], item["id"]
@@ -326,7 +328,7 @@ def test_interview_problem_solutions_run():
 def test_problems_endpoint_and_problem_progress(tmp_path):
     with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
         counts = {course["id"]: course["problem_count"] for course in client.get("/api/courses").json()}
-        assert counts["dsa"] == 46 and counts["system-design"] == 19 and counts["python"] == 0
+        assert counts["dsa"] == 46 and counts["system-design"] == 19 and counts["react"] == 10 and counts["python"] == 0
 
         body = client.get("/api/courses/dsa/problems").json()
         assert body["course_title"] == "Data Structures and Algorithms with Python"

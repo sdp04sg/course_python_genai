@@ -12,14 +12,17 @@ from app.content import (
     interview_dsa,
     interview_frontend_devops,
     interview_python,
+    interview_react,
     interview_server_side,
     interview_system_design,
     mongodb,
     postgres,
     problems_dsa,
+    problems_react,
     problems_system_design,
     python_advanced,
     python_foundations,
+    react,
     system_design,
     typescript,
 )
@@ -34,6 +37,7 @@ for _course in (
     postgres,
     mongodb,
     typescript,
+    react,
     docker,
     system_design,
     genai,
@@ -48,6 +52,7 @@ for _group in (
     interview_backend,
     interview_server_side,
     interview_frontend_devops,
+    interview_react,
     interview_system_design,
     interview_ai,
 ):
@@ -60,6 +65,7 @@ for _lesson_id, _content in LESSON_CONTENT.items():
 # Interview problems (coding and design) for the courses that have them, keyed by course id.
 COURSE_PROBLEMS: dict[str, list[dict]] = {
     "dsa": problems_dsa.PROBLEMS,
+    "react": problems_react.PROBLEMS,
     "system-design": problems_system_design.PROBLEMS,
 }
 

@@ -845,6 +845,152 @@ COURSES = [
         ],
     },
     {
+        "id": "react",
+        "title": "React from Basics to Advanced",
+        "subtitle": "Build an online store with a cart store, email OTP sign-in and payments.",
+        "level": "Beginner to advanced",
+        "modules": [
+            {
+                "title": "React fundamentals",
+                "lessons": [
+                    {
+                        "id": "react-setup",
+                        "title": "Set up React with Vite and write your first components",
+                        "practice": "Create a Vite React + TypeScript app and build a `ProductCard` component that shows a name, a price and a stock badge.",
+                        "minutes": 30,
+                    },
+                    {
+                        "id": "react-components",
+                        "title": "Components, props, lists and conditional rendering",
+                        "practice": "Render a product grid from an array with stable keys, an empty state and a reusable `Card` component that takes `children`.",
+                        "minutes": 35,
+                    },
+                    {
+                        "id": "react-state",
+                        "title": "State, events and forms",
+                        "practice": "Build a searchable catalogue with a controlled search box and a quantity picker capped at the stock level, lifting the search text up to the parent.",
+                        "minutes": 40,
+                    },
+                ],
+            },
+            {
+                "title": "Hooks in depth",
+                "lessons": [
+                    {
+                        "id": "react-effects",
+                        "title": "Side effects with useEffect: fetching, subscriptions and cleanup",
+                        "practice": "Load products by category in an effect with loading and error states, aborting stale requests so an old response can't overwrite a new one.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "react-hooks",
+                        "title": "useRef, useMemo, useCallback and custom hooks",
+                        "practice": "Write and test `useDebouncedValue` and `useLocalStorage` custom hooks, and focus a search box on mount with a ref.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "react-context-reducer",
+                        "title": "Share state with Context and useReducer",
+                        "practice": "Model the cart with a reducer (add, change quantity, clear), provide it with Context, and read it from a badge and an add button.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "Build the store",
+                "lessons": [
+                    {
+                        "id": "react-router",
+                        "title": "Pages and navigation with React Router",
+                        "practice": "Add routes for products (with a `?q=` search), product details at `/products/:id`, a protected `/account` page and a 404 page.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "react-server-state",
+                        "title": "Fetch and cache server data with TanStack Query",
+                        "practice": "Load products with `useQuery`, add a review with `useMutation` that invalidates the product query, and write an optimistic wishlist toggle.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "react-redux-store",
+                        "title": "Global state with Redux Toolkit and Zustand",
+                        "practice": "Build the cart as a Redux Toolkit slice with memoised selectors and localStorage persistence, then write the same cart in Zustand.",
+                        "minutes": 55,
+                    },
+                    {
+                        "id": "react-forms",
+                        "title": "Forms and validation with React Hook Form and Zod",
+                        "practice": "Build the checkout form with a Zod schema, accessible field errors and a disabled submit button, and map FastAPI 422 errors back onto fields.",
+                        "minutes": 50,
+                    },
+                ],
+            },
+            {
+                "title": "Sign-in and payments",
+                "lessons": [
+                    {
+                        "id": "react-email-otp",
+                        "title": "Email OTP sign-in: FastAPI backend and React screens",
+                        "practice": "Build passwordless sign-in: email a hashed, expiring 6-digit code with attempt and rate limits, verify it into an HttpOnly session cookie, and build the two-step React form.",
+                        "minutes": 60,
+                    },
+                    {
+                        "id": "react-payments",
+                        "title": "Take payments with Stripe Checkout and webhooks",
+                        "practice": "Create a Stripe Checkout Session from server-side prices, redirect to it from a React button, and mark orders paid only from a signature-verified, idempotent webhook.",
+                        "minutes": 60,
+                    },
+                ],
+            },
+            {
+                "title": "Advanced React",
+                "lessons": [
+                    {
+                        "id": "react-performance",
+                        "title": "Performance: re-renders, code splitting and long lists",
+                        "practice": "Stop a slow chart from re-rendering while typing, lazy-load the admin page, and virtualise a 10,000-row list.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "react-patterns",
+                        "title": "Advanced patterns: compound components, portals, error boundaries and refs",
+                        "practice": "Build accessible compound `Tabs`, a portal `Modal` that closes on Escape, and an error boundary that contains a crashing widget.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "react-concurrent",
+                        "title": "Concurrent React: transitions, Suspense and React 19 actions",
+                        "practice": "Keep search responsive with `useDeferredValue`, and build a review form with `useActionState`, `useFormStatus` and `useOptimistic`.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "react-nextjs",
+                        "title": "Server rendering with Next.js: Server Components and Server Actions",
+                        "practice": "Sketch the store in the Next.js App Router: a statically generated product page as a Server Component, a client add-to-cart button, and a Server Action that updates the cart.",
+                        "minutes": 55,
+                    },
+                ],
+            },
+            {
+                "title": "Test and ship",
+                "lessons": [
+                    {
+                        "id": "react-testing",
+                        "title": "Test React apps with Testing Library, Vitest and MSW",
+                        "practice": "Set up Vitest with jsdom, test components the way users use them, and mock the API with MSW to cover success and error states.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "react-production",
+                        "title": "Ship to production: accessibility, security and deployment",
+                        "practice": "Make a product card accessible, sanitise untrusted HTML and links, keep secrets out of the bundle, and deploy with the right caching headers.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+        ],
+    },
+    {
         "id": "docker",
         "title": "Docker for Developers",
         "subtitle": "Package, run, and ship your apps in containers.",

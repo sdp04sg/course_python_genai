@@ -268,7 +268,7 @@ const renderLessons = (course: Course): string =>
                   <button class="lesson-check" data-lesson="${escapeHtml(lesson.id)}" aria-label="${isComplete ? 'Mark incomplete' : 'Mark complete'}: ${escapeHtml(lesson.title)}">${isComplete ? '✓' : ''}</button>
                   <div class="lesson-copy">
                     <h3><a href="${lessonHref(lesson.id)}">${escapeHtml(lesson.title)}</a></h3>
-                    <p>${escapeHtml(lesson.practice)}</p>
+                    <p>${formatInline(lesson.practice)}</p>
                     <span class="lesson-duration">${lesson.minutes} min · tutorial, practice and quiz</span>
                     <a class="lesson-open" href="${lessonHref(lesson.id)}">${isComplete ? 'Review lesson' : 'Start lesson'} →</a>
                   </div>
@@ -543,7 +543,7 @@ const renderWelcome = (): string => {
       <div class="welcome-copy">
         <p class="eyebrow">LEARN BY BUILDING</p>
         <h1>Small steps.<br><span>Real projects.</span></h1>
-        <p class="welcome-text">A practical path from your first Python script to algorithms, backends, databases, system design, and AI-powered apps. Learn one concept, then put it to work.</p>
+        <p class="welcome-text">A practical path from your first Python script to algorithms, backends, databases, React frontends, system design, and AI-powered apps. Learn one concept, then put it to work.</p>
         <button class="primary-button" id="continue-learning">Continue learning <span aria-hidden="true">→</span></button>
       </div>
       <div class="progress-card">

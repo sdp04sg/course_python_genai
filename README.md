@@ -1,10 +1,10 @@
 # Build & Learn
 
-A standalone, step-by-step learning app for Python (beginner to advanced), data structures and algorithms, FastAPI, server-side fundamentals, PostgreSQL, MongoDB, TypeScript, Docker, system design, generative AI, and MCP agents, with interview preparation for every topic, including hands-on coding and system design problems. The course tracker and optional AI tutor use a FastAPI backend; lesson completion is saved in a local SQLite database.
+A standalone, step-by-step learning app for Python (beginner to advanced), data structures and algorithms, FastAPI, server-side fundamentals, PostgreSQL, MongoDB, TypeScript, React, Docker, system design, generative AI, and MCP agents, with interview preparation for every topic, including hands-on coding and system design problems. The course tracker and optional AI tutor use a FastAPI backend; lesson completion is saved in a local SQLite database.
 
 ## What is included
 
-- Twelve practical courses with 151 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
+- Thirteen practical courses with 169 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
 
   | # | Course | Level | Lessons |
   | --- | --- | --- | --- |
@@ -16,16 +16,18 @@ A standalone, step-by-step learning app for Python (beginner to advanced), data 
   | 6 | PostgreSQL and SQL | Beginner to advanced | 16 |
   | 7 | MongoDB and NoSQL | Beginner to advanced | 11 |
   | 8 | TypeScript for Applications | Beginner | 10 |
-  | 9 | Docker for Developers (and an introduction to Kubernetes) | Beginner to advanced | 14 |
-  | 10 | System Design (scaling, caching, sharding, consensus, object storage, streaming, queues, reliability, case studies) | Intermediate to advanced | 16 |
-  | 11 | Generative AI with Python | Intermediate | 10 |
-  | 12 | Agents and MCP | Intermediate | 10 |
+  | 9 | React from Basics to Advanced (an online store with Redux Toolkit and Zustand, TanStack Query, email OTP sign-in, Stripe payments, React 19 and Next.js) | Beginner to advanced | 18 |
+  | 10 | Docker for Developers (and an introduction to Kubernetes) | Beginner to advanced | 14 |
+  | 11 | System Design (scaling, caching, sharding, consensus, object storage, streaming, queues, reliability, case studies) | Intermediate to advanced | 16 |
+  | 12 | Generative AI with Python | Intermediate | 10 |
+  | 13 | Agents and MCP | Intermediate | 10 |
 
-- Interview preparation: 358 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
+- Interview preparation: 412 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
 
-- Problem solving: 65 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
+- Problem solving: 75 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
   - **DSA**: 46 coding problems (6 easy, 34 medium, 6 hard) across 13 patterns, from hashing and sliding windows to graphs, dynamic programming and bit manipulation. Each has an approach, a runnable Python solution with tests, its complexity, and follow-up questions.
   - **System design**: 16 design problems (rate limiter, key-value store, web crawler, video streaming, payments, collaborative editor and more), answered with requirements, estimates, a high-level design, deep dives and trade-offs, plus 3 object-oriented (low-level) design problems with Python code.
+  - **React**: 10 frontend machine-coding problems (cart totals, star rating, OTP input, debounced search, `useFetch`, undo/redo, autocomplete, a store built on `useSyncExternalStore` and more), each with a solution and Testing Library tests.
   - Mark problems as solved to track them; lesson pages link to the problems that practise them.
 
 - A persistent progress tracker, with course and overall completion percentages.
