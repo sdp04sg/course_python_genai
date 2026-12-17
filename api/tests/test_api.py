@@ -159,7 +159,7 @@ def test_curriculum_lessons_are_complete_and_ids_are_unique():
                 assert lesson["minutes"] > 0
                 lesson_ids.append(lesson["id"])
     assert len(lesson_ids) == len(set(lesson_ids))
-    assert len(lesson_ids) == 169
+    assert len(lesson_ids) == 173
 
 
 def test_every_lesson_has_a_tutorial_and_a_valid_quiz():

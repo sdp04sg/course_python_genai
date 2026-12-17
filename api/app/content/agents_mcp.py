@@ -455,6 +455,241 @@ CONTENT = {
                      "Initialization negotiates the protocol version and capabilities."),
         ],
     ),
+    "mcp-rag": lesson(
+        "Put your retriever behind an MCP server, and any MCP host can search your notes. The server returns passages with ids; the host's model writes the answer and cites them.",
+        [
+            section(
+                "Why serve retrieval over MCP",
+                "In the Generative AI course, your RAG code retrieved passages and called the model itself. Over MCP, the work splits in two. The server only retrieves: it returns passages with ids, sources and scores. The host's model decides when to search, and writes the answer.\n\n"
+                "That split has two benefits. One retrieval server works in every MCP host: desktop chat apps, IDE assistants and your own agents. And the model can search several times with different wording when the first results don't answer the question. This is often called agentic RAG.\n\n"
+                "Each MCP feature has a natural job here. A `search_notes` tool is controlled by the model. A `note://{id}` resource lets the application attach a full note as context. An `answer_from_notes` prompt is a template the user picks, which asks for an answer with citations.",
+            ),
+            section(
+                "The server: a tool, a resource and a prompt",
+                'This lesson uses version 1 of the MCP Python SDK, like the rest of the course: `pip install "mcp[cli]<2"`. In version 2, `FastMCP` was renamed `MCPServer`.\n\n'
+                "Return a typed Pydantic model from the tool. Recent versions of the SDK send it as structured content (JSON a client can parse) as well as text. Give each passage a stable id the model can cite, and cap both the number of passages and their length. Avoid `#` in ids that appear in resource URIs, because `#` starts the fragment part of a URI.",
+                r'''
+                # notes_server.py - run: mcp dev notes_server.py
+                from mcp.server.fastmcp import FastMCP
+                from pydantic import BaseModel, Field
+
+                from retriever import NOTES, search        # your RAG code: search() returns dicts with these fields
+
+                mcp = FastMCP("course-notes")
+
+
+                class Passage(BaseModel):
+                    id: str = Field(description="Passage id; cite it as [id]")
+                    source: str
+                    text: str
+                    score: float
+
+
+                class SearchResults(BaseModel):
+                    passages: list[Passage]
+
+
+                @mcp.tool()
+                def search_notes(query: str, k: int = 5) -> SearchResults:
+                    """Search the course notes and return the most relevant passages, with ids to cite.
+                    Read-only. Use it before answering questions about course material, and search
+                    again with different words if the passages don't answer the question."""
+                    query = query.strip()[:300]
+                    hits = search(query, k=max(1, min(k, 10))) if query else []
+                    return SearchResults(passages=[Passage(**hit) for hit in hits])
+
+
+                @mcp.resource("note://{note_id}")
+                def note(note_id: str) -> str:
+                    """The full text of one note, for a host to attach as context."""
+                    return NOTES.get(note_id, "Unknown note")
+
+
+                @mcp.prompt()
+                def answer_from_notes(question: str) -> str:
+                    """Answer a question from the course notes, with citations."""
+                    return (
+                        f"Use the search_notes tool to find passages for this question: {question}\n\n"
+                        "Answer only from the passages you retrieve, and cite their ids like [docker-2]. "
+                        "If they don't contain the answer, say you don't know."
+                    )
+
+
+                if __name__ == "__main__":
+                    mcp.run()
+                ''',
+            ),
+            section(
+                "Use it from a client or a host",
+                "A client calls the tool, reads the structured passages, fetches a full note through the resource, and gets the prompt template filled in with a question. To use the server in a desktop host instead, register it in the host's MCP configuration with the command that starts it. The host then lists the tool and the prompt to its model and its user.",
+                r"""
+                import asyncio
+
+                from mcp import ClientSession, StdioServerParameters
+                from mcp.client.stdio import stdio_client
+                from pydantic import AnyUrl
+
+                SERVER = StdioServerParameters(command="python", args=["notes_server.py"])
+
+
+                async def main() -> None:
+                    async with stdio_client(SERVER) as (read, write):
+                        async with ClientSession(read, write) as session:
+                            await session.initialize()
+
+                            result = await session.call_tool("search_notes", {"query": "delete docker volumes", "k": 3})
+                            for passage in result.structuredContent["passages"]:
+                                print(passage["id"], passage["score"], passage["text"][:60])
+
+                            note = await session.read_resource(AnyUrl("note://docker-2"))
+                            print(note.contents[0].text)
+
+                            prompt = await session.get_prompt("answer_from_notes", {"question": "How do I delete a volume?"})
+                            print(prompt.messages[0].content.text)
+
+
+                asyncio.run(main())
+                """,
+            ),
+            section(
+                "Keep it safe and useful",
+                "Everything the tool returns goes into the model's context, and documents can contain prompt-injection text. Keep the server read-only, so a manipulated model can't do damage through it, and keep passages short and factual.\n\n"
+                "Scope access on the server. Take the user's team or tenant from the server's own configuration or from the authenticated connection. Never take it from a tool argument, because the model could pass a different team. Log queries and result counts (without personal data) so you can see what the model searched for. When nothing matches, return an empty list or a message such as 'No passages matched; try other words', not an error.",
+                r'''
+                import os
+
+                TENANT = os.environ["NOTES_TENANT"]       # set by whoever launches the server, never by the model
+
+
+                @mcp.tool()
+                def search_notes(query: str, k: int = 5) -> SearchResults:
+                    """Search this team's notes. Read-only."""
+                    hits = search(query.strip()[:300], k=max(1, min(k, 10)), tenant=TENANT)   # filter inside the search
+                    return SearchResults(passages=[Passage(**hit) for hit in hits])
+                ''',
+            ),
+        ],
+        [
+            "The MCP server retrieves; the host's model decides when to search and writes the cited answer.",
+            "Use a tool for search, a resource for full notes and a prompt for the answer-with-citations template.",
+            "Return structured passages with ids, sources and scores, capped in number and length.",
+            "Scope access on the server, from configuration or authentication, never from a model-supplied argument.",
+        ],
+        r'''
+        # notes_rag.py - server and client in one file. Install: pip install "mcp[cli]<2"
+        # Run the demo: python notes_rag.py   (the client starts the server itself with: python notes_rag.py serve)
+        # Test the server alone: mcp dev notes_rag.py
+        import asyncio
+        import math
+        import re
+        import sys
+        from collections import Counter
+
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        from mcp.server.fastmcp import FastMCP
+        from pydantic import AnyUrl, BaseModel, Field
+
+        NOTES = {   # id -> (source, text); load your own notes or reuse the pgvector index instead
+            "docker-1": ("docker/volumes.md", "Named volumes keep container data after the container is removed."),
+            "docker-2": ("docker/volumes.md", "Remove one volume with docker volume rm NAME, or all unused volumes with docker volume prune."),
+            "python-1": ("python/sets.md", "A set stores unique items; membership checks are O(1) on average because sets use hashing."),
+        }
+        STOP_WORDS = {"a", "an", "the", "is", "are", "how", "do", "i", "to", "of", "in", "what", "why"}
+
+
+        def words(text: str) -> Counter:
+            return Counter(w for w in re.findall(r"[a-z0-9]+", text.lower()) if w not in STOP_WORDS)
+
+
+        def search(query: str, k: int) -> list[dict]:
+            """Keyword-overlap scoring. Swap in the hybrid search from the Generative AI course."""
+            terms = words(query)
+            hits = []
+            for note_id, (source, text) in NOTES.items():
+                counts = words(text)
+                score = sum(min(n, counts[t]) for t, n in terms.items()) / math.sqrt(sum(counts.values()))
+                if score > 0:
+                    hits.append({"id": note_id, "source": source, "text": text[:1000], "score": round(score, 3)})
+            return sorted(hits, key=lambda hit: hit["score"], reverse=True)[:k]
+
+
+        mcp = FastMCP("course-notes")
+
+
+        class Passage(BaseModel):
+            id: str = Field(description="Passage id; cite it as [id]")
+            source: str
+            text: str
+            score: float
+
+
+        class SearchResults(BaseModel):
+            passages: list[Passage]
+
+
+        @mcp.tool()
+        def search_notes(query: str, k: int = 5) -> SearchResults:
+            """Search the course notes and return the most relevant passages, with ids to cite.
+            Read-only. Search again with different words if the passages don't answer the question."""
+            query = query.strip()[:300]
+            hits = search(query, k=max(1, min(k, 10))) if query else []
+            return SearchResults(passages=[Passage(**hit) for hit in hits])
+
+
+        @mcp.resource("note://{note_id}")
+        def note(note_id: str) -> str:
+            """The full text of one note."""
+            return NOTES.get(note_id, ("", "Unknown note"))[1]
+
+
+        @mcp.prompt()
+        def answer_from_notes(question: str) -> str:
+            """Answer a question from the course notes, with citations."""
+            return (
+                f"Use the search_notes tool to find passages for this question: {question}\n\n"
+                "Answer only from the passages you retrieve, and cite their ids like [docker-2]. "
+                "If they don't contain the answer, say you don't know."
+            )
+
+
+        async def demo() -> None:
+            server = StdioServerParameters(command=sys.executable, args=[__file__, "serve"])
+            async with stdio_client(server) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    print("tools:", [tool.name for tool in (await session.list_tools()).tools])
+                    print("prompts:", [prompt.name for prompt in (await session.list_prompts()).prompts])
+
+                    result = await session.call_tool("search_notes", {"query": "How do I delete a docker volume?", "k": 2})
+                    passages = result.structuredContent["passages"]
+                    for passage in passages:
+                        print(f"[{passage['id']}] {passage['score']} {passage['text']}")   # [docker-2] first
+
+                    full = await session.read_resource(AnyUrl(f"note://{passages[0]['id']}"))
+                    print("resource:", full.contents[0].text)
+
+                    prompt = await session.get_prompt("answer_from_notes", {"question": "How do I delete a volume?"})
+                    print("prompt:", prompt.messages[0].content.text)
+
+
+        if __name__ == "__main__":
+            if sys.argv[1:] == ["serve"]:
+                mcp.run()              # the stdio server, started by demo()
+            else:
+                asyncio.run(demo())
+        ''',
+        [
+            question("In a RAG MCP server, who writes the final answer?", ["The MCP server", "The host's model, using the passages the server returned", "The MCP Inspector", "The database"], 1,
+                     "The server retrieves; generation stays with the host, which is what lets one server work everywhere."),
+            question("Which MCP feature fits 'let the user pick an answer-with-citations template'?", ["A tool", "A resource", "A prompt", "A transport"], 2,
+                     "Prompts are user-controlled templates; tools are model-controlled; resources are application-controlled."),
+            question("Each user may only search their own team's notes. How should the server know the team?", ["From a `team` argument the model passes to the tool", "From the server's own configuration or the authenticated connection, never from a model-supplied argument", "It doesn't need to know", "From the note ids"], 1,
+                     "Anything the model supplies can be wrong or manipulated, so it can't decide what the user may read."),
+            question("Why might a model call `search_notes` several times for one question?", ["It's a bug", "It can rephrase and search again when the first results don't answer the question", "MCP requires three calls", "To warm a cache"], 1,
+                     "That's agentic RAG: the model controls retrieval, so a tool description that invites re-searching helps."),
+        ],
+    ),
     "mcp-security": lesson(
         "An MCP server runs with your permissions. Keep it local, expose only what's needed, validate inputs, and never let it change data without the user's approval.",
         [

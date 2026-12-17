@@ -461,6 +461,598 @@ CONTENT = {
                      "Fix the input before blaming the generator."),
         ],
     ),
+    "ai-rag-ingest": lesson(
+        "Good retrieval starts before the first question. Split documents along their structure, keep metadata with every chunk, store the vectors in a database you already run, and re-embed only what changed.",
+        [
+            section(
+                "Chunk along the document's structure",
+                "Fixed word windows cut sentences in half and mix unrelated topics in one chunk. Split by headings first, then pack whole paragraphs into each chunk up to a size limit. Put the heading at the top of every chunk, so it still makes sense on its own and matches questions about that section.\n\n"
+                "Chunks of roughly 200 to 500 tokens are a common starting point. Keep code blocks and table rows whole. Treat the size as a setting to tune with an evaluation set (see the RAG evaluation lesson), not a fixed rule. A paragraph longer than the limit becomes its own chunk here; split it by sentences if that happens often.",
+                r'''
+                import re
+
+
+                def split_markdown(doc_id: str, text: str, max_words: int = 200) -> list[dict]:
+                    """Split by headings, then pack whole paragraphs into chunks of at most max_words."""
+                    chunks, heading = [], ""
+                    for block in re.split(r"\n(?=#{1,3} )", text):
+                        lines = block.strip().splitlines()
+                        if lines and lines[0].startswith("#"):
+                            heading, lines = lines[0].lstrip("# ").strip(), lines[1:]
+                        paragraphs = [p.strip() for p in "\n".join(lines).split("\n\n") if p.strip()]
+                        current: list[str] = []
+                        for paragraph in paragraphs:
+                            if current and len(" ".join(current + [paragraph]).split()) > max_words:
+                                chunks.append(make_chunk(doc_id, heading, current, len(chunks)))
+                                current = []
+                            current.append(paragraph)
+                        if current:
+                            chunks.append(make_chunk(doc_id, heading, current, len(chunks)))
+                    return chunks
+
+
+                def make_chunk(doc_id: str, heading: str, paragraphs: list[str], index: int) -> dict:
+                    body = "\n\n".join(paragraphs)
+                    return {"id": f"{doc_id}#{index}", "doc_id": doc_id, "heading": heading,
+                            "text": f"{heading}\n\n{body}" if heading else body}
+                ''',
+            ),
+            section(
+                "Store vectors and metadata in PostgreSQL with pgvector",
+                "Every chunk needs more than its vector. Its source and heading make citations possible. Fields such as course, team or user let you filter, and an updated time tells you how fresh it is. Enforce access control in the retrieval query: filter out chunks the user may not read before ranking, so the model never sees them. An instruction in the prompt is not access control.\n\n"
+                "The pgvector extension adds a `vector` column type, distance operators and approximate nearest-neighbour indexes to PostgreSQL. `<=>` is cosine distance, where smaller means more similar. An HNSW index keeps searches fast on millions of rows. With a very selective filter, an approximate index can return fewer than k rows. pgvector 0.8 and later can keep scanning until it finds enough (`SET hnsw.iterative_scan = relaxed_order`).",
+                r"""
+                CREATE EXTENSION IF NOT EXISTS vector;
+
+                CREATE TABLE chunks (
+                    id           text PRIMARY KEY,          -- 'docker/volumes#3'
+                    doc_id       text NOT NULL,
+                    heading      text NOT NULL DEFAULT '',
+                    course       text NOT NULL,             -- metadata for filtering
+                    content      text NOT NULL,
+                    content_hash text NOT NULL,             -- detects changed chunks
+                    embedding    vector(1536) NOT NULL,     -- must match the embedding model's size
+                    updated_at   timestamptz NOT NULL DEFAULT now()
+                );
+
+                CREATE INDEX chunks_embedding_idx ON chunks USING hnsw (embedding vector_cosine_ops);
+                CREATE INDEX chunks_course_idx ON chunks (course);
+
+                -- The five closest chunks in one course
+                SELECT id, heading, content, 1 - (embedding <=> $1) AS similarity
+                FROM chunks
+                WHERE course = 'docker'
+                ORDER BY embedding <=> $1
+                LIMIT 5;
+                """,
+                "sql",
+            ),
+            section(
+                "Re-index incrementally",
+                "Embedding calls cost money and time, so don't re-embed a whole folder because one line changed. Hash each chunk's text, compare it with the stored hash, embed only new or changed chunks in one batch, and delete chunks that no longer exist.\n\n"
+                "Record which embedding model built the index. Vectors from different models can't be compared, so changing the model means re-embedding everything. Build the new index next to the old one and switch over when it's complete.\n\n"
+                "Ids based on a chunk's position are simple, but inserting a paragraph near the top shifts every id after it, and those chunks get re-embedded. Ids built from the heading plus a position within that section shift less.",
+                r'''
+                import hashlib
+
+                import psycopg
+
+
+                def to_vector(values: list[float]) -> str:
+                    return "[" + ",".join(f"{v:.6f}" for v in values) + "]"
+
+
+                def index_document(conn: psycopg.Connection, course: str, doc_id: str, text: str) -> int:
+                    chunks = split_markdown(doc_id, text)
+                    for chunk in chunks:
+                        chunk["hash"] = hashlib.sha256(chunk["text"].encode()).hexdigest()
+                    stored = dict(conn.execute("SELECT id, content_hash FROM chunks WHERE doc_id = %s", (doc_id,)).fetchall())
+                    changed = [c for c in chunks if stored.get(c["id"]) != c["hash"]]
+                    vectors = embed([c["text"] for c in changed]) if changed else []
+                    for chunk, vector in zip(changed, vectors):
+                        conn.execute(
+                            """INSERT INTO chunks (id, doc_id, heading, course, content, content_hash, embedding)
+                               VALUES (%s, %s, %s, %s, %s, %s, %s::vector)
+                               ON CONFLICT (id) DO UPDATE SET heading = EXCLUDED.heading, content = EXCLUDED.content,
+                                   content_hash = EXCLUDED.content_hash, embedding = EXCLUDED.embedding, updated_at = now()""",
+                            (chunk["id"], doc_id, chunk["heading"], course, chunk["text"], chunk["hash"], to_vector(vector)),
+                        )
+                    conn.execute("DELETE FROM chunks WHERE doc_id = %s AND NOT (id = ANY(%s))", (doc_id, [c["id"] for c in chunks]))
+                    return len(changed)
+                ''',
+            ),
+        ],
+        [
+            "Split along headings and paragraphs, and start each chunk with its heading so it makes sense on its own.",
+            "Store metadata with every vector: its source for citations, and fields for filtering and access control.",
+            "Enforce permissions in the retrieval query, never in the prompt.",
+            "pgvector adds vector columns, cosine distance (`<=>`) and HNSW indexes to PostgreSQL.",
+            "Hash chunk text to re-embed only what changed. A new embedding model means re-embedding everything.",
+        ],
+        r'''
+        # ingest.py - notes live in notes/<course>/<name>.md
+        # pip install "psycopg[binary]" httpx; run the CREATE TABLE above first.
+        # Run: DATABASE_URL=postgresql://... OPENAI_API_KEY=... python ingest.py
+        import hashlib
+        import os
+        import re
+        from pathlib import Path
+
+        import httpx
+        import psycopg
+
+        API = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        HEADERS = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+        EMBEDDING_MODEL = "text-embedding-3-small"          # 1536 dimensions, matching vector(1536)
+
+
+        def embed(texts: list[str]) -> list[list[float]]:
+            vectors = []
+            for start in range(0, len(texts), 100):            # batch the calls
+                r = httpx.post(f"{API}/embeddings", headers=HEADERS, timeout=60,
+                               json={"model": EMBEDDING_MODEL, "input": texts[start : start + 100]})
+                r.raise_for_status()
+                vectors += [item["embedding"] for item in r.json()["data"]]
+            return vectors
+
+
+        def split_markdown(doc_id: str, text: str, max_words: int = 200) -> list[dict]:
+            chunks, heading = [], ""
+            for block in re.split(r"\n(?=#{1,3} )", text):
+                lines = block.strip().splitlines()
+                if lines and lines[0].startswith("#"):
+                    heading, lines = lines[0].lstrip("# ").strip(), lines[1:]
+                paragraphs = [p.strip() for p in "\n".join(lines).split("\n\n") if p.strip()]
+                current: list[str] = []
+                for paragraph in paragraphs + [None]:            # None flushes the last chunk
+                    full = paragraph is None or (current and len(" ".join(current + [paragraph]).split()) > max_words)
+                    if full and current:
+                        body = "\n\n".join(current)
+                        chunks.append({"id": f"{doc_id}#{len(chunks)}", "heading": heading,
+                                       "text": f"{heading}\n\n{body}" if heading else body})
+                        current = []
+                    if paragraph is not None:
+                        current.append(paragraph)
+            return chunks
+
+
+        def to_vector(values: list[float]) -> str:
+            return "[" + ",".join(f"{v:.6f}" for v in values) + "]"
+
+
+        def index_document(conn: psycopg.Connection, course: str, doc_id: str, text: str) -> int:
+            chunks = split_markdown(doc_id, text)
+            for chunk in chunks:
+                chunk["hash"] = hashlib.sha256(chunk["text"].encode()).hexdigest()
+            stored = dict(conn.execute("SELECT id, content_hash FROM chunks WHERE doc_id = %s", (doc_id,)).fetchall())
+            changed = [c for c in chunks if stored.get(c["id"]) != c["hash"]]
+            vectors = embed([c["text"] for c in changed]) if changed else []
+            for chunk, vector in zip(changed, vectors):
+                conn.execute(
+                    """INSERT INTO chunks (id, doc_id, heading, course, content, content_hash, embedding)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s::vector)
+                       ON CONFLICT (id) DO UPDATE SET heading = EXCLUDED.heading, content = EXCLUDED.content,
+                           content_hash = EXCLUDED.content_hash, embedding = EXCLUDED.embedding, updated_at = now()""",
+                    (chunk["id"], doc_id, chunk["heading"], course, chunk["text"], chunk["hash"], to_vector(vector)),
+                )
+            conn.execute("DELETE FROM chunks WHERE doc_id = %s AND NOT (id = ANY(%s))", (doc_id, [c["id"] for c in chunks]))
+            return len(changed)
+
+
+        def search(conn: psycopg.Connection, course: str, question: str, k: int = 5) -> list[tuple]:
+            query = to_vector(embed([question])[0])
+            return conn.execute(
+                """SELECT id, heading, 1 - (embedding <=> %s::vector) AS similarity
+                   FROM chunks WHERE course = %s
+                   ORDER BY embedding <=> %s::vector LIMIT %s""",
+                (query, course, query, k),
+            ).fetchall()
+
+
+        if __name__ == "__main__":
+            with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+                for path in sorted(Path("notes").glob("*/*.md")):
+                    course, doc_id = path.parent.name, f"{path.parent.name}/{path.stem}"
+                    print(doc_id, "re-embedded", index_document(conn, course, doc_id, path.read_text(encoding="utf-8")), "chunks")
+                for row in search(conn, "docker", "How do I keep data when a container is deleted?"):
+                    print(row)
+        # A second run prints "re-embedded 0 chunks" for every unchanged file.
+        ''',
+        [
+            question("Why start each chunk with its section heading?", ["It makes chunks shorter", "So the chunk makes sense on its own and matches questions about that section", "pgvector requires it", "Headings cost no tokens"], 1,
+                     "A paragraph that says 'run prune to remove them' needs its heading, 'Docker volumes', to be found."),
+            question("What does `embedding <=> $1` compute in pgvector?", ["The dot product", "Whether two vectors are equal", "Cosine distance: smaller means more similar", "The vector's length"], 2,
+                     "`<->` is Euclidean distance and `<#>` is negative inner product; `<=>` is cosine distance."),
+            question("Users may only see their own team's documents. Where should you enforce that?", ["In the prompt: tell the model to ignore other teams' chunks", "In the retrieval query: filter by team before ranking, so other teams' chunks are never retrieved", "In the UI only", "Nowhere, because embeddings are anonymous"], 1,
+                     "If a chunk reaches the prompt, the model can repeat it. Filter in the query."),
+            question("You switch to a new embedding model. What must you do?", ["Nothing", "Re-embed every chunk, because vectors from different models can't be compared", "Re-embed only new documents", "Rebuild only the HNSW index"], 1,
+                     "Query vectors from the new model are meaningless against document vectors from the old one."),
+        ],
+    ),
+    "ai-rag-advanced": lesson(
+        "Sometimes the right chunk is in the index but isn't retrieved. Then change how you search: combine keyword and vector search, rerank a wider set of candidates, and turn vague or follow-up questions into good search queries.",
+        [
+            section(
+                "Hybrid search with reciprocal rank fusion",
+                "Vector search handles paraphrases well but often misses exact tokens: error codes, function names, product ids such as `ERR_SSL_PROTOCOL_ERROR` or `useSyncExternalStore`. Keyword search (BM25, or PostgreSQL full-text search) has the opposite strengths and weaknesses. Run both and merge the results.\n\n"
+                "Reciprocal rank fusion (RRF) merges ranked lists using ranks only: each id scores the sum of `1 / (k + rank)` over the lists, with k = 60 as a common default. Keyword and vector scores are on different scales, so fusing by rank avoids normalising them. An id ranked high in either list rises to the top.",
+                r"""
+                def reciprocal_rank_fusion(rankings: list[list[str]], k: int = 60) -> list[str]:
+                    scores: dict[str, float] = {}
+                    for ranking in rankings:
+                        for rank, chunk_id in enumerate(ranking, start=1):
+                            scores[chunk_id] = scores.get(chunk_id, 0.0) + 1 / (k + rank)
+                    return sorted(scores, key=scores.__getitem__, reverse=True)
+
+
+                keyword = ["docker#7", "docker#2", "python#4"]     # e.g. PostgreSQL full-text search
+                vector = ["docker#2", "docker#9", "docker#7"]      # e.g. pgvector cosine search
+                print(reciprocal_rank_fusion([keyword, vector]))  # ['docker#2', 'docker#7', 'docker#9', 'python#4']
+                """,
+            ),
+            section(
+                "Rerank a wider set of candidates",
+                "An embedding model encodes the question and each chunk separately. That's fast, but it only roughly captures relevance. A reranker (a cross-encoder) reads the question and a chunk together and scores how well the chunk answers it. That's much more accurate, but too slow to run over the whole index.\n\n"
+                "So retrieve in two stages: fetch 20 to 50 candidates cheaply, rerank them, and send the model only the best 3 to 5. You can rerank with a local cross-encoder, a hosted rerank API, or an LLM that orders the candidates. A reranker adds latency, so measure whether it improves your evaluation scores.",
+                r"""
+                from sentence_transformers import CrossEncoder      # pip install sentence-transformers
+
+                reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+
+                def rerank(question: str, candidates: list[dict], keep: int = 5) -> list[dict]:
+                    scores = reranker.predict([(question, c["text"]) for c in candidates])
+                    ranked = sorted(zip(candidates, scores), key=lambda pair: pair[1], reverse=True)
+                    return [candidate for candidate, _ in ranked[:keep]]
+                """,
+            ),
+            section(
+                "Rewrite the question before searching",
+                "In a chat, a follow-up such as 'And how do I delete them?' doesn't say what 'them' is, so searching for it returns noise. Ask a small, cheap model to rewrite the last message as a standalone query, using the recent conversation.\n\n"
+                "For vague questions, two other techniques help. Multi-query generates three phrasings, searches each, and fuses the results with RRF. HyDE embeds a short hypothetical answer instead of the question. Log both the original and the rewritten query, so you can see when a rewrite went wrong.",
+                r"""
+                REWRITE_PROMPT = (
+                    "Rewrite the user's last message as one standalone search query for a course-notes index. "
+                    "Resolve words like 'it' and 'them' using the conversation. Return only the query."
+                )
+
+
+                def standalone_query(history: list[dict], question: str) -> str:
+                    transcript = "\n".join(f"{m['role']}: {m['content']}" for m in history[-6:])
+                    return chat([
+                        {"role": "system", "content": REWRITE_PROMPT},
+                        {"role": "user", "content": f"Conversation:\n{transcript}\n\nLast message: {question}"},
+                    ]).strip()
+
+                # After a question about Docker volumes, "And how do I delete them?"
+                # becomes something like "How to delete Docker volumes".
+                """,
+            ),
+            section(
+                "Assemble the context carefully",
+                "Before you build the prompt, remove duplicate and heavily overlapping chunks, and merge neighbouring chunks from the same section. Some systems retrieve small chunks for precision, then send the larger section around them for context ('small-to-big'). Fit the result to a token budget, put the most relevant passages first, and keep each chunk's id so the answer can cite it. Five well-chosen chunks usually beat fifty loosely related ones.",
+            ),
+        ],
+        [
+            "Hybrid search catches the exact terms (codes, names, ids) that vectors miss. Fuse the rankings with RRF.",
+            "Retrieve wide (20 to 50 candidates), rerank, then send only the best few chunks.",
+            "Rewrite follow-up questions into standalone queries before searching.",
+            "Change one thing at a time and measure it with a RAG evaluation set.",
+        ],
+        r'''
+        # hybrid_rag.py - run: OPENAI_API_KEY=... python hybrid_rag.py
+        import math
+        import os
+        import re
+        from collections import Counter
+
+        import httpx
+
+        API = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        HEADERS = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+        MODEL = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
+
+        NOTES = {
+            "docker#1": "Named volumes keep container data after the container is removed.",
+            "docker#2": "Remove one volume with docker volume rm NAME, or all unused volumes with docker volume prune.",
+            "docker#3": "The error 'port is already allocated' means another container or process uses that host port.",
+            "python#1": "A set stores unique items and checks membership in O(1) on average.",
+            "python#2": "Delete a key from a dict with del d[key], or d.pop(key, None) if it may be missing.",
+        }
+        IDS = list(NOTES)
+
+
+        def tokens(text: str) -> list[str]:
+            return re.findall(r"[a-z0-9_]+", text.lower())
+
+
+        def bm25_ranking(query: str, k1: float = 1.5, b: float = 0.75) -> list[str]:
+            docs = {i: tokens(text) for i, text in NOTES.items()}
+            average = sum(map(len, docs.values())) / len(docs)
+            df = Counter(term for words in docs.values() for term in set(words))
+
+            def score(words: list[str]) -> float:
+                tf = Counter(words)
+                return sum(
+                    math.log(1 + (len(docs) - df[t] + 0.5) / (df[t] + 0.5))
+                    * tf[t] * (k1 + 1) / (tf[t] + k1 * (1 - b + b * len(words) / average))
+                    for t in tokens(query) if t in tf
+                )
+
+            scores = {i: score(words) for i, words in docs.items()}
+            return [i for i in sorted(scores, key=scores.__getitem__, reverse=True) if scores[i] > 0]
+
+
+        def embed(texts: list[str]) -> list[list[float]]:
+            r = httpx.post(f"{API}/embeddings", headers=HEADERS, timeout=30,
+                           json={"model": "text-embedding-3-small", "input": texts})
+            r.raise_for_status()
+            return [item["embedding"] for item in r.json()["data"]]
+
+
+        def chat(messages: list[dict]) -> str:
+            r = httpx.post(f"{API}/chat/completions", headers=HEADERS, timeout=30,
+                           json={"model": MODEL, "messages": messages, "temperature": 0})
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"]
+
+
+        NOTE_VECTORS = dict(zip(IDS, embed(list(NOTES.values()))))
+
+
+        def vector_ranking(query: str) -> list[str]:
+            q = embed([query])[0]
+
+            def cosine(v: list[float]) -> float:
+                return sum(x * y for x, y in zip(q, v)) / (math.hypot(*q) * math.hypot(*v))
+
+            return sorted(IDS, key=lambda i: cosine(NOTE_VECTORS[i]), reverse=True)
+
+
+        def reciprocal_rank_fusion(rankings: list[list[str]], k: int = 60) -> list[str]:
+            scores: dict[str, float] = {}
+            for ranking in rankings:
+                for rank, chunk_id in enumerate(ranking, start=1):
+                    scores[chunk_id] = scores.get(chunk_id, 0.0) + 1 / (k + rank)
+            return sorted(scores, key=scores.__getitem__, reverse=True)
+
+
+        def standalone_query(history: list[dict], question: str) -> str:
+            transcript = "\n".join(f"{m['role']}: {m['content']}" for m in history[-6:])
+            return chat([
+                {"role": "system", "content": "Rewrite the user's last message as one standalone search query. "
+                                              "Resolve words like 'it' and 'them' from the conversation. Return only the query."},
+                {"role": "user", "content": f"Conversation:\n{transcript}\n\nLast message: {question}"},
+            ]).strip()
+
+
+        def rerank(question: str, ids: list[str], keep: int = 3) -> list[str]:
+            """LLM reranking. A local cross-encoder does the same job faster and more cheaply."""
+            listing = "\n".join(f"[{i}] {NOTES[i]}" for i in ids)
+            reply = chat([
+                {"role": "system", "content": "Order the notes by how well they answer the question. "
+                                              "Return only note ids, most relevant first, one per line."},
+                {"role": "user", "content": f"Question: {question}\n\nNotes:\n{listing}"},
+            ])
+            ordered = [i for i in dict.fromkeys(re.findall(r"[\w-]+#\d+", reply)) if i in ids]
+            return (ordered + [i for i in ids if i not in ordered])[:keep]
+
+
+        def retrieve(history: list[dict], question: str) -> tuple[str, list[str]]:
+            query = standalone_query(history, question) if history else question
+            candidates = reciprocal_rank_fusion([bm25_ranking(query), vector_ranking(query)])[:10]
+            return query, rerank(query, candidates)
+
+
+        history = [
+            {"role": "user", "content": "How do Docker volumes keep data?"},
+            {"role": "assistant", "content": "Named volumes keep data after the container is removed [docker#1]."},
+        ]
+        query, best = retrieve(history, "And how do I delete them?")
+        print(query)   # something like "How to delete Docker volumes"
+        print(best)    # docker#2 first
+        ''',
+        [
+            question("A user searches for the error code `ERR_CONNECTION_REFUSED`, and vector search misses the note that contains it. What helps most?", ["A larger chat model", "Adding keyword (BM25 or full-text) search and fusing it with the vector results", "A lower temperature", "Making every chunk shorter"], 1,
+                     "Exact, rare tokens are where keyword search beats embeddings."),
+            question("Why does reciprocal rank fusion use ranks instead of raw scores?", ["Ranks are faster to store", "Keyword and vector scores are on different scales, and ranks compare fairly without normalising them", "PostgreSQL requires it", "Raw scores are secret"], 1,
+                     "A BM25 score of 12 and a cosine similarity of 0.8 can't be added meaningfully; ranks can."),
+            question("Why retrieve 30 candidates and rerank them to 5, instead of retrieving 5 directly?", ["The reranker is more accurate but too slow to run on every chunk, so it refines a wider net", "To use more tokens", "The model needs 30 chunks", "Retrieval can't return fewer than 30"], 0,
+                     "Cheap, broad recall first, then expensive, precise ordering."),
+            question("The follow-up 'And how do I delete them?' retrieves nothing useful. What fixes it?", ["Rewrite it into a standalone query using the conversation, such as 'how to delete Docker volumes'", "Increase k to 100", "Ask the user to repeat the whole question", "Switch embedding models"], 0,
+                     "The search needs the topic, which only the conversation contains."),
+        ],
+    ),
+    "ai-rag-eval": lesson(
+        "Evaluate the two halves of RAG separately. Did retrieval find the passages that answer the question? Does the answer stick to them? Then you know which half to fix.",
+        [
+            section(
+                "Build a labelled question set",
+                "Collect 20 to 100 realistic questions, ideally real ones from users. For each, record which sections of your documents answer it and a few facts a correct answer must mention. Label by section or document rather than by chunk id, so the labels still hold when you change the chunk size.\n\n"
+                "Include questions your documents can't answer. For those, the correct response is 'I don't know', and a system that invents an answer should fail.",
+                r"""
+                EVAL_SET = [
+                    {"question": "How do I delete a Docker volume?", "relevant": {"docker-volumes"}, "must_mention": ["docker volume rm"]},
+                    {"question": "Why is checking membership in a set fast?", "relevant": {"python-sets"}, "must_mention": ["hash"]},
+                    {"question": "What does 'port is already allocated' mean?", "relevant": {"docker-ports"}, "must_mention": ["port"]},
+                    {"question": "What's the office Wi-Fi password?", "relevant": set(), "must_mention": []},   # unanswerable
+                ]
+                """,
+            ),
+            section(
+                "Retrieval metrics: recall@k and MRR",
+                "Run every answerable question through retrieval only, and map each retrieved chunk to its section.\n\n"
+                "Recall@k is the share of questions where a relevant section appears in the top k results. If it's in the top k, the model at least had a chance. Mean reciprocal rank (MRR) averages `1 / rank` of the first relevant result, so it rewards putting the right chunk first.\n\n"
+                "Compute both for each configuration you're comparing: chunk sizes, hybrid search on or off, reranker on or off.",
+                r"""
+                def recall_at_k(results: list[list[str]], gold: list[set[str]], k: int = 5) -> float:
+                    pairs = [(ranking, relevant) for ranking, relevant in zip(results, gold) if relevant]
+                    return sum(bool(set(ranking[:k]) & relevant) for ranking, relevant in pairs) / len(pairs)
+
+
+                def mrr(results: list[list[str]], gold: list[set[str]]) -> float:
+                    pairs = [(ranking, relevant) for ranking, relevant in zip(results, gold) if relevant]
+                    total = 0.0
+                    for ranking, relevant in pairs:
+                        rank = next((i for i, section in enumerate(ranking, start=1) if section in relevant), None)
+                        total += 1 / rank if rank else 0.0
+                    return total / len(pairs)
+
+
+                # Two questions: relevant chunk at rank 1, and at rank 3.
+                print(mrr([["a", "b"], ["x", "y", "b"]], [{"a"}, {"b"}]))   # (1 + 1/3) / 2 = 0.667
+                """,
+            ),
+            section(
+                "Answer metrics: groundedness, correctness and abstention",
+                "Check what you can with code first, because it's free and deterministic. Every cited id must be in the retrieved context; anything else is a made-up citation. An answerable question must get at least one citation. The facts you listed must appear. An unanswerable question must get 'I don't know'.\n\n"
+                "Then use an LLM judge, with a clear rubric, for faithfulness: is every claim supported by the retrieved passages? Spot-check the judge against your own ratings before you trust its scores. Libraries such as Ragas compute similar metrics; knowing how to compute them yourself makes their numbers easier to interpret.",
+                r"""
+                import re
+
+                CITATION = re.compile(r"\[([\w#-]+)\]")
+                DONT_KNOW = re.compile(r"(don't|do not) know", re.I)
+
+
+                def check_answer(answer: str, retrieved_ids: list[str], case: dict) -> list[str]:
+                    if not case["relevant"]:
+                        return [] if DONT_KNOW.search(answer) else ["should have said it doesn't know"]
+                    problems = []
+                    cited = set(CITATION.findall(answer))
+                    if not cited:
+                        problems.append("no citation")
+                    if cited - set(retrieved_ids):
+                        problems.append(f"cites chunks it wasn't given: {sorted(cited - set(retrieved_ids))}")
+                    problems += [f"missing '{fact}'" for fact in case["must_mention"] if fact.lower() not in answer.lower()]
+                    return problems
+                """,
+            ),
+            section(
+                "Read the failures, then fix the right stage",
+                "Sort each failure into one of four groups. If the relevant section never appeared in the results, fix retrieval: chunking, hybrid search or the embedding model. If it appeared but too far down to make the cut, add a reranker or raise k. If it was retrieved but the answer was wrong or unsupported, fix the prompt or the model. If the system answered a question it should have declined, tighten the 'I don't know' instruction.\n\n"
+                "Log the retrieved ids next to every production answer, too. Real failures become new evaluation cases.",
+            ),
+        ],
+        [
+            "Evaluate retrieval and generation separately, so you know which one to fix.",
+            "Recall@k asks whether the answer is in the top k; MRR asks how high the first relevant chunk is.",
+            "Check citations with code: every cited id must be in the retrieved context.",
+            "Include unanswerable questions: 'I don't know' is the correct answer to them.",
+        ],
+        r'''
+        # rag_eval.py - compare two chunk sizes. Run: OPENAI_API_KEY=... python rag_eval.py
+        # With real notes and ten or more questions, the differences become much clearer.
+        import math
+        import os
+        import re
+
+        import httpx
+
+        API = os.environ.get("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        HEADERS = {"Authorization": f"Bearer {os.environ['OPENAI_API_KEY']}"}
+
+        DOCS = {   # section id -> text
+            "docker-volumes": "Containers lose their writable layer when removed. Named volumes keep data after the container is gone. "
+                              "Create one with docker volume create NAME and mount it with -v NAME:/path. "
+                              "Remove one volume with docker volume rm NAME, or all unused volumes with docker volume prune.",
+            "docker-ports": "Publish a container port with -p HOST:CONTAINER. The error 'port is already allocated' means another "
+                            "container or process already uses that host port; stop it or choose another host port.",
+            "python-sets": "A set stores unique items. Membership checks are O(1) on average because sets are hash tables: "
+                           "Python hashes the item and looks in one bucket instead of scanning every element.",
+            "python-dicts": "Dictionaries map keys to values. Delete a key with del d[key], or d.pop(key, None) if it may be missing. "
+                            "Iterate over d.items() to get keys and values together.",
+        }
+        EVAL_SET = [
+            {"question": "How do I delete a Docker volume?", "relevant": {"docker-volumes"}, "must_mention": ["docker volume rm"]},
+            {"question": "Why is checking membership in a set fast?", "relevant": {"python-sets"}, "must_mention": ["hash"]},
+            {"question": "What does 'port is already allocated' mean?", "relevant": {"docker-ports"}, "must_mention": ["port"]},
+            {"question": "How do I remove a key that might not exist?", "relevant": {"python-dicts"}, "must_mention": ["pop"]},
+            {"question": "What's the office Wi-Fi password?", "relevant": set(), "must_mention": []},
+        ]
+
+
+        def embed(texts: list[str]) -> list[list[float]]:
+            r = httpx.post(f"{API}/embeddings", headers=HEADERS, timeout=30,
+                           json={"model": "text-embedding-3-small", "input": texts})
+            r.raise_for_status()
+            return [item["embedding"] for item in r.json()["data"]]
+
+
+        def cosine(a: list[float], b: list[float]) -> float:
+            return sum(x * y for x, y in zip(a, b)) / (math.hypot(*a) * math.hypot(*b))
+
+
+        def chunk(text: str, size: int, overlap: int = 5) -> list[str]:
+            words = text.split()
+            return [" ".join(words[i : i + size]) for i in range(0, max(len(words) - overlap, 1), size - overlap)]
+
+
+        def build_index(size: int) -> tuple[list[str], list[list[float]]]:
+            pieces = [(section, piece) for section, text in DOCS.items() for piece in chunk(text, size)]
+            return [section for section, _ in pieces], embed([piece for _, piece in pieces])
+
+
+        def retrieve_sections(index: tuple, query_vector: list[float], k: int = 5) -> list[str]:
+            sections, vectors = index
+            order = sorted(range(len(sections)), key=lambda i: cosine(query_vector, vectors[i]), reverse=True)
+            return [sections[i] for i in order[:k]]
+
+
+        def recall_at_k(results: list[list[str]], gold: list[set[str]], k: int = 5) -> float:
+            pairs = [(ranking, relevant) for ranking, relevant in zip(results, gold) if relevant]
+            return sum(bool(set(ranking[:k]) & relevant) for ranking, relevant in pairs) / len(pairs)
+
+
+        def mrr(results: list[list[str]], gold: list[set[str]]) -> float:
+            pairs = [(ranking, relevant) for ranking, relevant in zip(results, gold) if relevant]
+            total = 0.0
+            for ranking, relevant in pairs:
+                rank = next((i for i, section in enumerate(ranking, start=1) if section in relevant), None)
+                total += 1 / rank if rank else 0.0
+            return total / len(pairs)
+
+
+        CITATION = re.compile(r"\[([\w#-]+)\]")
+        DONT_KNOW = re.compile(r"(don't|do not) know", re.I)
+
+
+        def check_answer(answer: str, retrieved_ids: list[str], case: dict) -> list[str]:
+            if not case["relevant"]:
+                return [] if DONT_KNOW.search(answer) else ["should have said it doesn't know"]
+            problems = []
+            cited = set(CITATION.findall(answer))
+            if not cited:
+                problems.append("no citation")
+            if cited - set(retrieved_ids):
+                problems.append(f"cites chunks it wasn't given: {sorted(cited - set(retrieved_ids))}")
+            problems += [f"missing '{fact}'" for fact in case["must_mention"] if fact.lower() not in answer.lower()]
+            return problems
+
+
+        query_vectors = embed([case["question"] for case in EVAL_SET])     # embed the questions once
+        gold = [case["relevant"] for case in EVAL_SET]
+        for size in (12, 60):
+            index = build_index(size)
+            results = [retrieve_sections(index, vector, k=5) for vector in query_vectors]
+            print(f"chunk size {size:>2}: recall@1={recall_at_k(results, gold, k=1):.2f} "
+                  f"recall@5={recall_at_k(results, gold):.2f} MRR={mrr(results, gold):.2f}")
+
+        # Answer checks need no API call:
+        print(check_answer("Run docker volume rm NAME [docker-volumes#0] [python-sets#1]", ["docker-volumes#0"], EVAL_SET[0]))
+        # ["cites chunks it wasn't given: ['python-sets#1']"]
+        print(check_answer("I don't know; the notes don't cover that.", [], EVAL_SET[-1]))   # []
+        ''',
+        [
+            question("Recall@5 is 0.95, but many answers are still wrong. Where is the problem most likely?", ["Retrieval", "Generation: the prompt or model isn't using the retrieved context well", "The question set is too small to matter", "The vector index"], 1,
+                     "The right passages are nearly always retrieved, so look at what happens after retrieval."),
+            question("What does MRR reward that recall@k doesn't?", ["Shorter chunks", "Putting the first relevant chunk near the top of the ranking", "Fewer API calls", "Longer answers"], 1,
+                     "Recall@5 scores rank 1 and rank 5 the same; MRR gives rank 1 a score of 1 and rank 5 a score of 0.2."),
+            question("An answer cites [n7], but n7 wasn't in the retrieved context. What does that show?", ["Nothing important", "The citation is made up, so the answer isn't grounded in what the model was given", "Retrieval worked perfectly", "The chunk is too long"], 1,
+                     "A simple set difference catches invented citations without any LLM judge."),
+            question("Why include questions your documents can't answer?", ["To make the set bigger", "To check the system says it doesn't know instead of inventing an answer", "They're easier to label", "To test latency"], 1,
+                     "Confident made-up answers are often the most damaging RAG failure."),
+        ],
+    ),
     "ai-evaluations": lesson(
         "You can't improve what you don't measure. A small evaluation set tells you whether a prompt change helped, and what it cost in time and tokens.",
         [

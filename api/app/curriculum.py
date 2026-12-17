@@ -1288,7 +1288,7 @@ COURSES = [
                 ],
             },
             {
-                "title": "Retrieval and quality",
+                "title": "Retrieval-augmented generation (RAG)",
                 "lessons": [
                     {
                         "id": "ai-rag",
@@ -1297,9 +1297,32 @@ COURSES = [
                         "minutes": 60,
                     },
                     {
+                        "id": "ai-rag-ingest",
+                        "title": "Prepare documents for RAG: chunking, metadata and pgvector",
+                        "practice": "Split Markdown notes by heading into chunks with metadata, store them in PostgreSQL with pgvector, and re-embed only the chunks whose text changed.",
+                        "minutes": 55,
+                    },
+                    {
+                        "id": "ai-rag-advanced",
+                        "title": "Improve retrieval: hybrid search, reranking and query rewriting",
+                        "practice": "Fuse keyword and vector results with reciprocal rank fusion, rerank the top candidates, and rewrite follow-up questions into standalone search queries.",
+                        "minutes": 55,
+                    },
+                ],
+            },
+            {
+                "title": "Measure quality",
+                "lessons": [
+                    {
                         "id": "ai-evaluations",
                         "title": "Evaluate answers, latency, and cost",
                         "practice": "Create a tiny evaluation set and compare two prompt versions.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "ai-rag-eval",
+                        "title": "Evaluate a RAG system: retrieval recall and grounded answers",
+                        "practice": "Label ten questions with the chunks that answer them, compare recall@5 and MRR for two chunk sizes, and flag answers whose citations aren't in the retrieved context.",
                         "minutes": 50,
                     },
                 ],
@@ -1388,6 +1411,12 @@ COURSES = [
                         "id": "mcp-client",
                         "title": "Connect an MCP client to the server",
                         "practice": "List available tools and call the course search tool locally.",
+                        "minutes": 55,
+                    },
+                    {
+                        "id": "mcp-rag",
+                        "title": "Serve RAG over MCP: a search tool, note resources and a prompt",
+                        "practice": "Wrap your retriever in an MCP server with a `search_notes` tool, a `note://{id}` resource and an answer-with-citations prompt, then call all three from a client.",
                         "minutes": 55,
                     },
                     {

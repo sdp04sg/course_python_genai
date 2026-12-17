@@ -4,7 +4,7 @@ A standalone, step-by-step learning app for Python (beginner to advanced), data 
 
 ## What is included
 
-- Thirteen practical courses with 169 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
+- Thirteen practical courses with 173 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
 
   | # | Course | Level | Lessons |
   | --- | --- | --- | --- |
@@ -19,10 +19,10 @@ A standalone, step-by-step learning app for Python (beginner to advanced), data 
   | 9 | React from Basics to Advanced (an online store with Redux Toolkit and Zustand, TanStack Query, email OTP sign-in, Stripe payments, React 19 and Next.js) | Beginner to advanced | 18 |
   | 10 | Docker for Developers (and an introduction to Kubernetes) | Beginner to advanced | 14 |
   | 11 | System Design (scaling, caching, sharding, consensus, object storage, streaming, queues, reliability, case studies) | Intermediate to advanced | 16 |
-  | 12 | Generative AI with Python | Intermediate | 10 |
-  | 13 | Agents and MCP | Intermediate | 10 |
+  | 12 | Generative AI with Python (including RAG: chunking, pgvector, hybrid search, reranking and RAG evaluation) | Intermediate | 13 |
+  | 13 | Agents and MCP (including serving RAG over MCP) | Intermediate | 11 |
 
-- Interview preparation: 412 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
+- Interview preparation: 424 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
 
 - Problem solving: 75 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
   - **DSA**: 46 coding problems (6 easy, 34 medium, 6 hard) across 13 patterns, from hashing and sliding windows to graphs, dynamic programming and bit manipulation. Each has an approach, a runnable Python solution with tests, its complexity, and follow-up questions.
