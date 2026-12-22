@@ -1668,4 +1668,370 @@ CONTENT = {
                      "2⁵ = 32: every combination of in-or-out choices for 5 items."),
         ],
     ),
+    "dsa-math": lesson(
+        "Coding rounds regularly include math: digits and bases, divisibility, primes, modular arithmetic and counting. A handful of techniques solve most of them: digit loops, Euclid's GCD, the sieve, fast modular power and combinations. Python's big integers remove overflow worries, but interviewers still expect you to explain them.",
+        [
+            section(
+                "Digits, bases and overflow",
+                "`divmod(n, 10)` splits off the last digit, and `result = result * 10 + digit` builds a number back up; the same loops convert between bases. Python integers never overflow, but interviewers using Java or C++ expect you to know the limits (a 32-bit int holds about ±2.1 billion, a 64-bit one about ±9.2 × 10¹⁸) and to check before multiplying.\n\n"
+                "Python's `//` and `%` round toward negative infinity, so `-7 // 2` is `-4`, whereas C and Java truncate toward zero (`-3`). When a problem says \"truncate\", use `int(a / b)` for small numbers, or divide absolute values and reapply the sign.",
+                r'''
+                def digit_sum(n: int) -> int:
+                    total = 0
+                    while n:
+                        n, digit = divmod(n, 10)          # the rest, and the last digit
+                        total += digit
+                    return total
+
+
+                def to_base(n: int, base: int) -> str:
+                    symbols = "0123456789abcdefghijklmnopqrstuvwxyz"
+                    if n == 0:
+                        return "0"
+                    out = []
+                    while n:
+                        n, remainder = divmod(n, base)
+                        out.append(symbols[remainder])
+                    return "".join(reversed(out))
+
+
+                print(digit_sum(2026), to_base(255, 16), int("ff", 16), bin(10))   # 10 ff 255 0b1010
+                print(-7 // 2, -7 % 2, int(-7 / 2))      # -4 1 -3: Python floors; C and Java truncate
+                ''',
+            ),
+            section(
+                "GCD, LCM and primes",
+                "**Euclid's algorithm** finds the greatest common divisor quickly: gcd(a, b) = gcd(b, a mod b), in O(log min(a, b)) steps; the least common multiple is `a // gcd(a, b) * b`. Python has `math.gcd` and `math.lcm`, but be ready to write Euclid.\n\n"
+                "To test one number for primality, try divisors only up to √n, because any factor above √n pairs with one below it. To find all primes below n, use the **Sieve of Eratosthenes** (O(n log log n)); the same trial division gives a prime factorisation.",
+                r'''
+                import math
+
+
+                def gcd(a: int, b: int) -> int:
+                    while b:
+                        a, b = b, a % b                   # gcd(a, b) = gcd(b, a mod b)
+                    return abs(a)
+
+
+                def is_prime(n: int) -> bool:
+                    if n < 2:
+                        return False
+                    for d in range(2, math.isqrt(n) + 1):  # a composite n has a factor <= sqrt(n)
+                        if n % d == 0:
+                            return False
+                    return True
+
+
+                def prime_factors(n: int) -> list[int]:
+                    factors, d = [], 2
+                    while d * d <= n:
+                        while n % d == 0:
+                            factors.append(d)
+                            n //= d
+                        d += 1
+                    if n > 1:
+                        factors.append(n)                 # what's left is a prime
+                    return factors
+
+
+                print(gcd(84, 36), math.lcm(4, 6), is_prime(97), prime_factors(360))   # 12 12 True [2, 2, 2, 3, 3, 5]
+                ''',
+            ),
+            section(
+                "Modular arithmetic and fast power",
+                "When true answers are astronomically large, problems ask for them **modulo 10⁹ + 7**, a large prime. You can reduce after every addition and multiplication, because (a + b) mod m and (a × b) mod m depend only on a mod m and b mod m, so numbers stay small. Subtraction may go negative, so add m (Python's `%` already returns a non-negative result).\n\n"
+                "Division is different: multiply by the **modular inverse** instead. When m is prime, Fermat's little theorem gives a⁻¹ = a^(m-2) mod m. Compute powers with **exponentiation by squaring** in O(log n) multiplications; Python's `pow(a, b, m)` does exactly that, and `pow(a, -1, m)` computes inverses directly.",
+                r'''
+                MOD = 10**9 + 7
+
+
+                def power(base: int, exponent: int, mod: int) -> int:
+                    result = 1
+                    base %= mod
+                    while exponent:                       # square and multiply: O(log exponent)
+                        if exponent & 1:
+                            result = result * base % mod
+                        base = base * base % mod
+                        exponent >>= 1
+                    return result
+
+
+                a, b = 10**18, 10**18 + 3
+                print((a * b) % MOD == (a % MOD) * (b % MOD) % MOD)      # True: reduce at every step
+                print(power(2, 10**18, MOD) == pow(2, 10**18, MOD))      # True
+                inverse = pow(3, MOD - 2, MOD)                            # Fermat's little theorem
+                print(3 * inverse % MOD, pow(3, -1, MOD) == inverse)     # 1 True
+                ''',
+            ),
+            section(
+                "Counting: permutations, combinations and probability",
+                "Ordered arrangements of k items from n are permutations, n! / (n - k)!; unordered choices are combinations, C(n, k) = n! / (k! (n - k)!), available as `math.perm` and `math.comb`. Pascal's rule C(n, k) = C(n - 1, k - 1) + C(n - 1, k) turns counting problems into DP. For many queries modulo a prime, precompute factorials and inverse factorials once, and answer each query in O(1).\n\n"
+                "**Inclusion-exclusion** counts unions: |A ∪ B| = |A| + |B| - |A ∩ B|. Probability is often favourable counts divided by total counts; keep it exact with integers or `fractions.Fraction`, not floats.",
+                r'''
+                import math
+                from fractions import Fraction
+
+                MOD = 10**9 + 7
+                N = 1000
+                fact = [1] * (N + 1)
+                for i in range(1, N + 1):
+                    fact[i] = fact[i - 1] * i % MOD
+                inv_fact = [1] * (N + 1)
+                inv_fact[N] = pow(fact[N], MOD - 2, MOD)
+                for i in range(N, 0, -1):
+                    inv_fact[i - 1] = inv_fact[i] * i % MOD
+
+
+                def n_choose_k(n: int, k: int) -> int:     # O(1) per query after O(N) setup
+                    if k < 0 or k > n:
+                        return 0
+                    return fact[n] * inv_fact[k] % MOD * inv_fact[n - k] % MOD
+
+
+                print(math.comb(5, 2), math.perm(5, 2), n_choose_k(1000, 500) == math.comb(1000, 500) % MOD)   # 10 20 True
+                multiples = 1000 // 3 + 1000 // 5 - 1000 // 15    # multiples of 3 or 5 up to 1000
+                print(multiples, Fraction(1, 6) + Fraction(1, 3))   # 467 1/2
+                ''',
+            ),
+        ],
+        [
+            "Peel digits with `divmod(n, 10)`; remember that Python floors negative division while C and Java truncate.",
+            "Euclid's algorithm computes the GCD in O(log n); lcm(a, b) = a // gcd(a, b) * b.",
+            "Test one number for primality up to √n; sieve all primes below n in O(n log log n).",
+            "Reduce modulo m after every + and ×, and divide with a modular inverse (a^(m-2) mod m for prime m).",
+            "Exponentiation by squaring computes powers in O(log n); combinations come from factorials, Pascal's rule or `math.comb`.",
+        ],
+        r'''
+        import math
+        import random
+
+        MOD = 10**9 + 7
+
+
+        def gcd(a: int, b: int) -> int:
+            while b:
+                a, b = b, a % b
+            return abs(a)
+
+
+        def is_prime(n: int) -> bool:
+            if n < 2:
+                return False
+            if n % 2 == 0:
+                return n == 2
+            for d in range(3, math.isqrt(n) + 1, 2):     # odd divisors up to sqrt(n)
+                if n % d == 0:
+                    return False
+            return True
+
+
+        def sieve(n: int) -> list[int]:
+            """All primes below n."""
+            flags = bytearray([1]) * max(n, 2)
+            flags[0] = flags[1] = 0
+            for p in range(2, math.isqrt(n - 1) + 1 if n > 1 else 2):
+                if flags[p]:
+                    flags[p * p :: p] = bytes(len(range(p * p, len(flags), p)))
+            return [i for i in range(n) if flags[i]]
+
+
+        def power_mod(base: int, exponent: int, mod: int) -> int:
+            result, base = 1 % mod, base % mod
+            while exponent:
+                if exponent & 1:
+                    result = result * base % mod
+                base = base * base % mod
+                exponent >>= 1
+            return result
+
+
+        def n_choose_k_mod(n: int, k: int) -> int:
+            if k < 0 or k > n:
+                return 0
+            numerator = denominator = 1
+            for i in range(k):
+                numerator = numerator * (n - i) % MOD
+                denominator = denominator * (i + 1) % MOD
+            return numerator * power_mod(denominator, MOD - 2, MOD) % MOD
+
+
+        # Test each tool against Python's built-ins on many random inputs
+        for _ in range(2000):
+            a, b = random.randint(0, 10**6), random.randint(0, 10**6)
+            assert gcd(a, b) == math.gcd(a, b)
+            assert power_mod(a, b, 1_000_003) == pow(a, b, 1_000_003)
+        assert sieve(50) == [n for n in range(50) if is_prime(n)] == [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]
+        assert len(sieve(1_000_000)) == 78498
+        assert all(n_choose_k_mod(n, k) == math.comb(n, k) % MOD for n in range(60) for k in range(n + 1))
+        assert n_choose_k_mod(5, 7) == 0
+        print("math toolkit: all tests pass")
+        ''',
+        [
+            question("What is `-7 // 2` in Python?", ["-3", "-4", "-3.5", "3"], 1,
+                     "Python's floor division rounds toward negative infinity; C and Java would give -3."),
+            question("Why do coding problems often ask for answers modulo 10⁹ + 7?",
+                     ["It makes the code faster", "The true answers are huge; reducing modulo a large prime keeps numbers small while still checking correctness",
+                      "Python requires it", "It avoids negative numbers"], 1,
+                     "Being prime also guarantees modular inverses exist, so division works through Fermat's little theorem."),
+            question("To test whether n is prime by trial division, which divisors must you check?",
+                     ["Every number below n", "2 up to √n", "Odd numbers up to n / 2", "Only primes above √n"], 1,
+                     "If n = a × b with a ≤ b, then a ≤ √n, so a factor would have been found by then."),
+        ],
+    ),
+    "dsa-coding-round": lesson(
+        "A coding round tests how you solve problems, not only whether you finish. Use the same method every time: clarify the problem and its constraints, state a brute force, optimise by recognising the pattern, write clean code, test it out loud, and analyse its complexity, thinking aloud throughout.",
+        [
+            section(
+                "Clarify, and let the constraints guide you",
+                "Before writing code, restate the problem and ask: How large can the input be? Can it be empty? Are there duplicates or negative numbers? Is it sorted? What should be returned when there's no answer? Then work one example by hand. Interviewers often leave details out on purpose to see whether you ask.\n\n"
+                "The input size tells you roughly which complexity will pass, which narrows the search for an algorithm:",
+                r'''
+                n up to         target complexity       typical techniques
+                10 to 20        O(2ⁿ), O(n!)            backtracking, bitmasks
+                500             O(n³)                   triple loops, interval DP
+                10⁴             O(n²)                   nested loops, 2-D dynamic programming
+                10⁶             O(n log n), O(n)        sorting, heaps, hashing, two pointers, prefix sums
+                10⁹ and more    O(log n), O(1)          binary search, math formulas
+                ''',
+                "text",
+            ),
+            section(
+                "From brute force to the right pattern",
+                "Always state the brute force and its complexity first: it shows you understand the problem and gives you a fallback. Then look for the repeated work it does, and match the problem's wording to a known pattern:\n\n"
+                "- Pairs that sum to a target: a hash map, or sort and use two pointers.\n"
+                "- Longest or shortest contiguous subarray or substring: a sliding window, or prefix sums with a hash map.\n"
+                "- Sorted input, or \"minimise the maximum\": binary search, possibly on the answer.\n"
+                "- Top k, k-th largest, or a running median: a heap.\n"
+                "- Shortest path in an unweighted grid or graph: BFS; with weights, Dijkstra.\n"
+                "- All combinations, permutations or subsets: backtracking.\n"
+                "- Counting ways or minimum cost with overlapping subproblems: dynamic programming.\n"
+                "- Intervals: sort by start. Next greater element: a monotonic stack. Dependencies: topological sort. Connected groups: union-find.",
+                r'''
+                def two_sum_brute_force(nums: list[int], target: int) -> tuple[int, int] | None:
+                    for i in range(len(nums)):                # O(n²): every pair
+                        for j in range(i + 1, len(nums)):
+                            if nums[i] + nums[j] == target:
+                                return i, j
+                    return None
+
+
+                def two_sum(nums: list[int], target: int) -> tuple[int, int] | None:
+                    seen: dict[int, int] = {}                 # O(n): remember what we've passed
+                    for i, num in enumerate(nums):
+                        if target - num in seen:
+                            return seen[target - num], i
+                        seen[num] = i
+                    return None
+
+
+                assert two_sum([2, 7, 11, 15], 9) == two_sum_brute_force([2, 7, 11, 15], 9) == (0, 1)
+                ''',
+            ),
+            section(
+                "Write clean code, then test it out loud",
+                "Use clear names, a small helper function where it helps, and handle edge cases up front. Then test before you say you're done: trace the example line by line, then try edge cases (empty input, one element, duplicates, negative numbers, very large values). Writing those cases as asserts is a habit that impresses interviewers. It's also exactly how this app's practice mode works: open any DSA problem and choose **Solve it in the browser** to run your code against its tests.\n\n"
+                "A powerful extra check is to compare your fast solution with the brute force on many small random inputs.",
+                r'''
+                import random
+
+
+                def longest_unique_substring(text: str) -> int:
+                    last_seen: dict[str, int] = {}
+                    start = best = 0
+                    for end, char in enumerate(text):
+                        if last_seen.get(char, -1) >= start:  # repeated inside the window: move start past it
+                            start = last_seen[char] + 1
+                        last_seen[char] = end
+                        best = max(best, end - start + 1)
+                    return best
+
+
+                def brute_force(text: str) -> int:
+                    return max((j - i for i in range(len(text) + 1) for j in range(i, len(text) + 1)
+                                if len(set(text[i:j])) == j - i), default=0)
+
+
+                assert longest_unique_substring("abcabcbb") == 3      # the example
+                assert longest_unique_substring("") == 0              # edge cases
+                assert longest_unique_substring("bbbb") == 1
+                assert longest_unique_substring("abba") == 2
+                for _ in range(300):                                  # random tests against the brute force
+                    text = "".join(random.choice("abc") for _ in range(random.randint(0, 8)))
+                    assert longest_unique_substring(text) == brute_force(text), text
+                ''',
+            ),
+            section(
+                "Think aloud, manage time, and recover when stuck",
+                "Interviewers grade your reasoning, so narrate it: what you're trying, why, and what you've ruled out. A typical 45-minute round runs about 5 minutes clarifying, 5 to 10 choosing an approach, 15 to 20 coding, 5 to 10 testing and analysing complexity, and the rest on follow-ups.\n\n"
+                "If you get stuck, try a smaller or simpler version (sorted input, tiny n), work examples by hand looking for structure, run through the pattern list, or ask for a hint. Taking a hint isn't failure; silence is worse. At the end, state the time and space complexity, the trade-offs, and how you'd extend or scale the solution.",
+            ),
+        ],
+        [
+            "Clarify inputs, edge cases and output before coding, and work one example by hand.",
+            "Use the input size to pick a target complexity (10⁵ means O(n log n) or better).",
+            "State the brute force first, then match the problem to a pattern to optimise it.",
+            "Test out loud: the example, edge cases, and random comparisons against the brute force.",
+            "Think aloud, keep to time, ask for hints when stuck, and finish with complexity and trade-offs.",
+        ],
+        r'''
+        import random
+
+        # Problem: given non-negative integers nums and a budget k, return the length of the longest
+        # contiguous subarray whose sum is at most k.
+        #
+        # 1. Clarify: numbers are >= 0, so a window's sum only grows as it widens; empty input -> 0;
+        #    n is up to 10⁵, so O(n²) is too slow: aim for O(n log n) or O(n).
+        # 2. Brute force: try every start and end with a running sum, O(n²).
+        # 3. Pattern: "longest contiguous subarray" plus non-negative numbers -> sliding window, O(n).
+
+
+        def longest_brute_force(nums: list[int], k: int) -> int:
+            best = 0
+            for start in range(len(nums)):
+                total = 0
+                for end in range(start, len(nums)):
+                    total += nums[end]
+                    if total > k:
+                        break
+                    best = max(best, end - start + 1)
+            return best
+
+
+        def longest_within_budget(nums: list[int], k: int) -> int:
+            best = total = start = 0
+            for end, value in enumerate(nums):
+                total += value                        # widen the window to include nums[end]
+                while total > k:                      # shrink from the left until it fits again
+                    total -= nums[start]
+                    start += 1
+                best = max(best, end - start + 1)
+            return best
+
+
+        # 4. Test out loud: the example, edge cases, then random comparisons with the brute force.
+        assert longest_within_budget([3, 1, 2, 1, 1], 4) == 3       # [1, 2, 1] or [2, 1, 1]
+        assert longest_within_budget([], 5) == 0
+        assert longest_within_budget([7], 5) == 0
+        assert longest_within_budget([0, 0, 0], 0) == 3
+        for _ in range(500):
+            nums = [random.randint(0, 9) for _ in range(random.randint(0, 12))]
+            k = random.randint(0, 20)
+            assert longest_within_budget(nums, k) == longest_brute_force(nums, k), (nums, k)
+
+        # 5. Complexity: each index enters and leaves the window at most once -> O(n) time, O(1) space.
+        print("all tests pass")
+        ''',
+        [
+            question("The input can hold up to 10⁵ items. Which complexity should you aim for?",
+                     ["O(2ⁿ)", "O(n²)", "O(n log n) or better", "O(n³)"], 2,
+                     "About 10⁸ simple operations per second is a safe budget; n² = 10¹⁰ is far too slow."),
+            question("A problem asks for the longest contiguous substring with some property. Which technique should you consider first?",
+                     ["Dijkstra's algorithm", "A sliding window", "Topological sort", "Backtracking"], 1,
+                     "Contiguous ranges whose validity changes monotonically as they grow or shrink are the sliding window's home ground."),
+            question("You're stuck halfway through an interview problem. What's the best move?",
+                     ["Stay silent until you think of something", "Talk through a smaller example, revisit the patterns, and ask for a hint if needed",
+                      "Switch to a different problem", "Write the brute force without explaining it"], 1,
+                     "Interviewers assess your reasoning; showing it, and using hints well, scores far better than silence."),
+        ],
+    ),
 }

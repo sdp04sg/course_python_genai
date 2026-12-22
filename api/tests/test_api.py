@@ -161,7 +161,7 @@ def test_curriculum_lessons_are_complete_and_ids_are_unique():
                 assert lesson["minutes"] > 0
                 lesson_ids.append(lesson["id"])
     assert len(lesson_ids) == len(set(lesson_ids))
-    assert len(lesson_ids) == 205
+    assert len(lesson_ids) == 207
 
 
 def test_every_lesson_has_a_tutorial_and_a_valid_quiz():
@@ -309,7 +309,7 @@ def test_interview_problems_are_complete_and_ids_are_unique():
     assert len(problem_ids) == len(set(problem_ids))
     # Solved problems share the progress table with lessons, so ids must not collide.
     assert not set(problem_ids) & lesson_ids
-    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 46, "integrations": 10, "linux": 10, "react": 10, "system-design": 19}
+    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 64, "integrations": 10, "linux": 10, "react": 10, "system-design": 19}
 
     for item in (item for problems in COURSE_PROBLEMS.values() for item in problems):
         assert item["title"] and item["category"] and item["prompt"], item["id"]
@@ -332,7 +332,7 @@ def test_interview_problem_solutions_run():
 def test_problems_endpoint_and_problem_progress(tmp_path):
     with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
         counts = {course["id"]: course["problem_count"] for course in client.get("/api/courses").json()}
-        assert counts["dsa"] == 46 and counts["system-design"] == 19 and counts["react"] == 10 and counts["integrations"] == 10 and counts["linux"] == 10 and counts["python"] == 0
+        assert counts["dsa"] == 64 and counts["system-design"] == 19 and counts["react"] == 10 and counts["integrations"] == 10 and counts["linux"] == 10 and counts["python"] == 0
 
         body = client.get("/api/courses/dsa/problems").json()
         assert body["course_title"] == "Data Structures and Algorithms with Python"
@@ -356,3 +356,44 @@ def test_lessons_link_to_the_problems_that_practise_them(tmp_path):
         rate_limiting = client.get("/api/lessons/sd-rate-limiting").json()
         assert any(item["id"] == "design-rate-limiter" for item in rate_limiting["problems"])
         assert client.get("/api/lessons/python-setup").json()["problems"] == []
+
+
+def test_python_problems_can_be_practised_in_the_browser(tmp_path):
+    """Starter code and tests are derived from each reference solution: the reference passes every
+    test, the starter fails at least one, and the runner the browser loads is served by the API."""
+    import json
+
+    from app import practice_runner
+
+    for item in COURSE_PROBLEMS["dsa"]:
+        practice = item["practice"]
+        assert practice["functions"] and "pass" in practice["starter"], item["id"]
+        solution = next(s["code"] for s in item["solution"] if s.get("language") == "python" and "code" in s)
+        reference = solution[: solution.index(practice["tests"].splitlines()[0])]
+        passed = json.loads(practice_runner.run_tests(reference, practice["tests"]))
+        assert passed["error"] is None and passed["passed"] == passed["total"] > 0, (item["id"], passed)
+        starter = json.loads(practice_runner.run_tests(practice["starter"], practice["tests"]))
+        assert starter["error"] is None and starter["passed"] < starter["total"], item["id"]
+
+    with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
+        runner = client.get("/api/practice/runner.py")
+        assert runner.status_code == 200 and "def run_tests" in runner.text
+        assert "practice" not in client.get("/api/courses/linux/problems").json()["problems"][0]
+
+
+def test_practice_runner_reports_results_errors_and_terminal_output():
+    import json
+
+    from app import practice_runner
+
+    report = json.loads(practice_runner.run_tests("def double(x):\n    return x * 2\n",
+                                                  "assert double(2) == 4\nassert double(3) == 7\nassert double(None) == 0\n"))
+    assert [result["passed"] for result in report["results"]] == [True, False, False]
+    assert report["results"][1]["got"] == "6" and report["results"][1]["expected"] == "7"
+    assert report["results"][2]["error"].startswith("TypeError")
+    assert "SyntaxError" in json.loads(practice_runner.run_tests("def broken(:\n", "assert True\n"))["error"]
+
+    assert json.loads(practice_runner.run_code("total = 40\nprint('hi')"))["output"] == "hi\n"
+    assert json.loads(practice_runner.console_push("total + 2"))["output"] == "42\n"
+    assert json.loads(practice_runner.console_push("for i in range(2):"))["more"] is True
+    assert "input() isn't available" in json.loads(practice_runner.run_code("input()"))["error"]

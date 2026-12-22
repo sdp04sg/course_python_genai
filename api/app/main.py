@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from app.content import COURSE_PROBLEMS, LESSON_CONTENT
 from app.curriculum import COURSES
+from app.practice import RUNNER_SOURCE
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -315,6 +316,11 @@ def create_app(
             "course_title": course["title"],
             "problems": COURSE_PROBLEMS.get(course_id, []),
         }
+
+    @application.get("/api/practice/runner.py", response_class=PlainTextResponse)
+    async def practice_runner() -> str:
+        """The Python test runner that the browser loads into Pyodide for in-browser practice."""
+        return RUNNER_SOURCE
 
     @application.get("/api/progress")
     async def progress() -> dict[str, bool]:

@@ -1,4 +1,5 @@
 import './style.css'
+import { attachPracticeHandlers, renderPracticePage, type PracticeContext, type PracticeProblem } from './practice.ts'
 
 interface Lesson {
   id: string
@@ -82,6 +83,7 @@ interface Problem {
   hints: string[]
   solution: LessonSection[]
   lessons: string[]
+  practice?: { starter: string; tests: string; functions: string[] }
 }
 
 interface CourseProblems {
@@ -125,6 +127,9 @@ const problemsCache = new Map<string, CourseProblems>()
 const openProblems = new Set<string>()
 const hintsShown = new Map<string, number>()
 const visibleProblemSolutions = new Set<string>()
+
+// The in-browser practice page: a problem from a course, or the free playground (problemId null).
+let openPractice: { courseId: string | null; problemId: string | null } | null = null
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard']
 
 const escapeHtml = (value: string): string =>
@@ -200,6 +205,10 @@ const problemsHref = (courseId: string, problemId?: string): string =>
 
 const difficultyBadge = (difficulty: string): string =>
   `<span class="difficulty ${escapeHtml(difficulty.toLowerCase())}">${escapeHtml(difficulty)}</span>`
+
+const practiceHref = (courseId: string, problemId: string): string =>
+  `#/practice/${encodeURIComponent(courseId)}/${encodeURIComponent(problemId)}`
+const PLAYGROUND_HREF = '#/playground'
 
 /** One interview question; the model answer and practical use are revealed on click. */
 const renderInterviewItem = (key: string, item: InterviewQuestion): string => `
@@ -471,6 +480,7 @@ const renderProblem = (item: Problem, number: number): string => {
         ${hints ? `<ul class="hint-list">${hints}</ul>` : ''}
         <div class="problem-actions">
           ${shown < item.hints.length ? `<button type="button" class="secondary-button" data-hint="${escapeHtml(item.id)}">Show hint ${shown + 1} of ${item.hints.length}</button>` : ''}
+          ${item.practice && openProblemsCourseId ? `<a class="primary-button practice-link" href="${practiceHref(openProblemsCourseId, item.id)}">Solve it in the browser →</a>` : ''}
           <button type="button" class="secondary-button" data-problem-solution="${escapeHtml(item.id)}">${solutionShown ? 'Hide answer' : 'Show answer'}</button>
           <button type="button" class="primary-button problem-solved ${solved ? 'is-complete' : ''}" data-problem-solved="${escapeHtml(item.id)}">${solved ? '✓ Solved' : 'Mark solved'}</button>
         </div>
@@ -519,7 +529,7 @@ const renderProblemsPage = (course: Course): string => {
       <p class="eyebrow">PROBLEM SOLVING${summary}</p>
       <h2 class="lesson-title">${escapeHtml(course.title)} interview problems</h2>
       <p class="lesson-summary">Work each problem the way you would in an interview: restate it, try an approach, and talk through the trade-offs. Use the hints one at a time if you get stuck, then compare your answer with the worked solution.</p>
-      <p class="problems-crosslink"><a href="${interviewHref(course.id)}">Concept questions and answers for this course →</a></p>
+      <p class="problems-crosslink"><a href="${interviewHref(course.id)}">Concept questions and answers for this course →</a>${data?.problems.some((item) => item.practice) ? ` · <a href="${PLAYGROUND_HREF}">Python playground →</a>` : ''}</p>
       ${body}
     </article>`
 }
@@ -588,6 +598,29 @@ const renderCoach = (openRef: LessonRef | undefined): string => `
     <p class="chat-footnote">Powered by Claude when <code>ANTHROPIC_API_KEY</code> is set on the server.</p>
   </aside>`
 
+/** Everything the practice page needs, or null while its problem is loading (or has no practice). */
+const practiceContext = (): PracticeContext | null => {
+  if (!openPractice) return null
+  const ui = { escapeHtml, formatText, formatInline, renderCode, difficultyBadge }
+  const base = { solved: false, markSolved: (id: string) => void updateProgress(id, true), rerender: render, ui }
+  if (!openPractice.problemId) return { ...base, courseId: null, courseTitle: 'Playground', problem: null }
+  const course = courses.find((item) => item.id === openPractice?.courseId)
+  const problem = course ? problemsCache.get(course.id)?.problems.find((item) => item.id === openPractice?.problemId) : undefined
+  if (!course || !problem?.practice) return null
+  return { ...base, courseId: course.id, courseTitle: course.title, problem: problem as PracticeProblem, solved: progress[problem.id] === true }
+}
+
+const renderPracticeFallback = (): string => {
+  const courseId = openPractice?.courseId ?? ''
+  const loaded = problemsCache.has(courseId)
+  const message = problemsLoadError || (loaded ? 'This problem has no in-browser practice yet.' : 'Loading the problem…')
+  return `
+    <article class="lesson-view">
+      <a class="back-link" href="${problemsHref(courseId)}">← Back to the problems</a>
+      <p class="lesson-status ${problemsLoadError ? 'error' : ''}">${escapeHtml(message)}</p>
+    </article>`
+}
+
 const render = (): void => {
   const selectedCourse = courses.find((course) => course.id === selectedCourseId)
   if (!selectedCourse) {
@@ -599,8 +632,13 @@ const render = (): void => {
   const openRef = openLessonId ? lessonRefs().find((ref) => ref.lesson.id === openLessonId) : undefined
   const interviewCourse = openInterviewCourseId ? courses.find((course) => course.id === openInterviewCourseId) : undefined
   const problemsCourse = openProblemsCourseId ? courses.find((course) => course.id === openProblemsCourseId) : undefined
-  const reading = Boolean(openRef || interviewCourse || problemsCourse)
-  const mainContent = openRef
+  const practice = practiceContext()
+  const reading = Boolean(openRef || interviewCourse || problemsCourse || openPractice)
+  const mainContent = openPractice
+    ? practice
+      ? renderPracticePage(practice)
+      : renderPracticeFallback()
+    : openRef
     ? renderLessonView(openRef)
     : interviewCourse
       ? renderInterviewPage(interviewCourse)
@@ -613,7 +651,7 @@ const render = (): void => {
       <header class="topbar">
         <a class="brand" href="#" aria-label="Build and Learn home"><span class="brand-mark">B</span><span>build<span class="brand-light">/learn</span></span></a>
         <div class="topbar-note"><span class="status-dot"></span> Your personal coding roadmap</div>
-        <a class="docs-link" href="/docs" target="_blank" rel="noreferrer">Explore the API <span aria-hidden="true">↗</span></a>
+        <nav class="topbar-links"><a class="docs-link" href="${PLAYGROUND_HREF}">Python playground</a><a class="docs-link" href="/docs" target="_blank" rel="noreferrer">Explore the API <span aria-hidden="true">↗</span></a></nav>
       </header>
 
       <main>
@@ -628,6 +666,7 @@ const render = (): void => {
     </div>`
 
   attachHandlers()
+  if (practice) attachPracticeHandlers(practice)
   const input = document.querySelector<HTMLTextAreaElement>('#chat-input')
   if (input && draft) input.value = draft
   const messages = document.querySelector<HTMLDivElement>('#chat-messages')
@@ -849,11 +888,26 @@ const loadProblems = async (courseId: string): Promise<void> => {
   }
 }
 
-type RouteKind = 'lesson' | 'interview' | 'problems'
+const loadPracticeProblem = async (courseId: string): Promise<void> => {
+  if (!problemsCache.has(courseId)) {
+    problemsLoadError = ''
+    try {
+      const response = await fetch(`/api/courses/${encodeURIComponent(courseId)}/problems`)
+      if (!response.ok) throw new Error(`Could not load the problem (${response.status}).`)
+      problemsCache.set(courseId, (await response.json()) as CourseProblems)
+    } catch (error) {
+      problemsLoadError = error instanceof Error ? error.message : 'Could not load the problem.'
+    }
+  }
+  if (openPractice?.courseId === courseId) render()
+}
+
+type RouteKind = 'lesson' | 'interview' | 'problems' | 'practice' | 'playground'
 
 const routeFromHash = (): { kind: RouteKind; id: string; itemId?: string } | null => {
-  const match = /^#\/(lesson|interview|problems)\/([^/]+)(?:\/([^/]+))?$/.exec(window.location.hash)
-  if (!match || (match[3] && match[1] !== 'problems')) return null
+  if (window.location.hash === PLAYGROUND_HREF) return { kind: 'playground', id: '' }
+  const match = /^#\/(lesson|interview|problems|practice)\/([^/]+)(?:\/([^/]+))?$/.exec(window.location.hash)
+  if (!match || (match[3] && match[1] !== 'problems' && match[1] !== 'practice') || (match[1] === 'practice' && !match[3])) return null
   return {
     kind: match[1] as RouteKind,
     id: decodeURIComponent(match[2]),
@@ -868,6 +922,12 @@ const showRoute = (): void => {
   const ref = route?.kind === 'lesson' ? lessonRefs().find((item) => item.lesson.id === route.id) : undefined
   const interviewCourse = route?.kind === 'interview' ? courses.find((course) => course.id === route.id) : undefined
   const problemsCourse = route?.kind === 'problems' ? courses.find((course) => course.id === route.id) : undefined
+  const practiceCourse = route?.kind === 'practice' ? courses.find((course) => course.id === route.id) : undefined
+  openPractice = route?.kind === 'playground'
+    ? { courseId: null, problemId: null }
+    : practiceCourse && route?.itemId
+      ? { courseId: practiceCourse.id, problemId: route.itemId }
+      : null
   openLessonId = ref ? ref.lesson.id : null
   openInterviewCourseId = interviewCourse ? interviewCourse.id : null
   if (problemsCourse && problemsCourse.id !== openProblemsCourseId) difficultyFilter = 'All'
@@ -880,6 +940,7 @@ const showRoute = (): void => {
   if (ref) selectedCourseId = ref.course.id
   if (interviewCourse) selectedCourseId = interviewCourse.id
   if (problemsCourse) selectedCourseId = problemsCourse.id
+  if (practiceCourse) selectedCourseId = practiceCourse.id
   render()
   if (ref) {
     window.scrollTo({ top: 0 })
@@ -891,6 +952,9 @@ const showRoute = (): void => {
     if (focusProblemId) difficultyFilter = 'All'
     window.scrollTo({ top: 0 })
     void loadProblems(problemsCourse.id)
+  } else if (openPractice) {
+    window.scrollTo({ top: 0 })
+    if (practiceCourse) void loadPracticeProblem(practiceCourse.id)
   } else if (previousLessonId) {
     document.querySelector(`[data-lesson="${CSS.escape(previousLessonId)}"]`)?.scrollIntoView({ block: 'center' })
   }

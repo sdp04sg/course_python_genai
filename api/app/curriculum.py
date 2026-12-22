@@ -237,6 +237,23 @@ COURSES = [
                     },
                 ],
             },
+            {
+                "title": "Math and the coding round",
+                "lessons": [
+                    {
+                        "id": "dsa-math",
+                        "title": "Math for coding interviews: digits, primes, GCD, modular arithmetic and counting",
+                        "practice": "Build a math toolkit (GCD, a primality test, a sieve, modular power and n-choose-k modulo a prime) and test it against Python's built-ins.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "dsa-coding-round",
+                        "title": "Ace the coding round: clarify, brute force, optimise, test and explain",
+                        "practice": "Solve a new problem with the five-step method, test the fast solution against the brute force on random inputs, then solve three problems in the browser with Run tests.",
+                        "minutes": 45,
+                    },
+                ],
+            },
         ],
     },
     {

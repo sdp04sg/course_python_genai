@@ -4,12 +4,12 @@ A standalone, step-by-step learning app for Python (beginner to advanced), data 
 
 ## What is included
 
-- Fifteen practical courses with 205 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
+- Fifteen practical courses with 207 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
 
   | # | Course | Level | Lessons |
   | --- | --- | --- | --- |
   | 1 | Python Foundations | Beginner | 10 |
-  | 2 | Data Structures and Algorithms with Python | Beginner to advanced | 19 |
+  | 2 | Data Structures and Algorithms with Python (including math for coding interviews and a method for the coding round) | Beginner to advanced | 21 |
   | 3 | Advanced Python | Advanced | 14 |
   | 4 | FastAPI in Practice (including JWT auth and SQLAlchemy) | Beginner to intermediate | 10 |
   | 5 | Server-Side Fundamentals (HTTP, REST, auth, security, Redis, background jobs, real time, concurrency, observability) | Intermediate | 11 |
@@ -24,16 +24,17 @@ A standalone, step-by-step learning app for Python (beginner to advanced), data 
   | 14 | Generative AI with Python (including RAG: chunking, pgvector, hybrid search, reranking and RAG evaluation) | Intermediate | 13 |
   | 15 | Agents and MCP (including serving RAG over MCP) | Intermediate | 11 |
 
-- Interview preparation: 520 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
+- Interview preparation: 526 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
 
-- Problem solving: 95 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
-  - **DSA**: 46 coding problems (6 easy, 34 medium, 6 hard) across 13 patterns, from hashing and sliding windows to graphs, dynamic programming and bit manipulation. Each has an approach, a runnable Python solution with tests, its complexity, and follow-up questions.
+- Problem solving: 113 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
+  - **DSA**: 64 LeetCode-style coding problems (12 easy, 44 medium, 8 hard) across 14 patterns, from hashing and sliding windows to graphs, dynamic programming, bit manipulation and 18 math and logic problems (primes, modular power, combinatorics, Roman numerals, a calculator, spiral matrices and more). Each has an approach, a runnable Python solution with tests, its complexity, and follow-up questions, and you can **solve every one in the browser**.
   - **System design**: 16 design problems (rate limiter, key-value store, web crawler, video streaming, payments, collaborative editor and more), answered with requirements, estimates, a high-level design, deep dives and trade-offs, plus 3 object-oriented (low-level) design problems with Python code.
   - **React**: 10 frontend machine-coding problems (cart totals, star rating, OTP input, debounced search, `useFetch`, undo/redo, autocomplete, a store built on `useSyncExternalStore` and more), each with a solution and Testing Library tests.
   - **Third-Party Integrations**: 10 backend coding problems (signed webhooks with secret rotation, retries with `Retry-After`, E.164 phone numbers, SMS segment counting, an OTP manager, the WhatsApp 24-hour window, idempotent payment webhooks, notification routing with quiet hours, an outbox dispatcher with leases, and provider failover with circuit breakers), each with a runnable Python solution and tests.
   - **Linux**: 10 command-line and shell-scripting problems (top IPs in a log, status-code reports, safe cleanup with find, replacing config values across files, slowest endpoints, freeing a busy port, diagnosing a full disk, error spikes per minute, a self-healing health check and duplicate files), each a Bash script with its own tests.
   - Mark problems as solved to track them; lesson pages link to the problems that practise them.
 
+- **In-browser Python practice**: every DSA problem has a **Solve it in the browser** page with a code editor, **Run tests** (each test case shown as passed or failed, with the value your code returned and the expected one), **Run**, and a Python terminal that shares your code's variables. There is also a free **Python playground**. Python runs on your own device with Pyodide (WebAssembly) in a background worker, so nothing runs on the server, an infinite loop is stopped after 10 seconds, and your code is saved in your browser.
 - A persistent progress tracker, with course and overall completion percentages.
 - A TypeScript/Vite web app that talks to the FastAPI service.
 - A full tutorial page for every lesson: explanations with code examples, key points, a worked solution to the practice exercise, and a short quiz with answers and explanations.
@@ -138,5 +139,6 @@ See **[DEPLOYMENT.md](DEPLOYMENT.md)** for the full step-by-step guide, includin
 - `PUT /api/progress/{lesson_id}` — mark a lesson (or an interview problem) complete or incomplete
 - `GET /api/lessons/{lesson_id}` — the tutorial, key points, solution, quiz, and interview questions for one lesson
 - `GET /api/courses/{course_id}/interview` — every interview question in a course, grouped by lesson
-- `GET /api/courses/{course_id}/problems` — the course's interview problems, with hints and worked answers
+- `GET /api/courses/{course_id}/problems` — the course's interview problems, with hints, worked answers and (for Python problems) practice starter code and tests
+- `GET /api/practice/runner.py` — the Python test runner that the browser loads into Pyodide
 - `POST /api/chat` — send tutor messages (and optionally the current `lesson_id`) to Claude
