@@ -534,6 +534,150 @@ COURSES = [
         ],
     },
     {
+        "id": "integrations",
+        "title": "Third-Party Integrations",
+        "subtitle": "Send WhatsApp, email and SMS notifications, verify OTPs and take payments through provider APIs.",
+        "level": "Intermediate to advanced",
+        "modules": [
+            {
+                "title": "Integration foundations",
+                "lessons": [
+                    {
+                        "id": "int-api-clients",
+                        "title": "Call third-party APIs reliably",
+                        "practice": "Wrap a provider API in an `httpx` client with secrets from the environment, timeouts, retries that honour `Retry-After` and an idempotency key, then test it with `httpx.MockTransport`.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "int-webhooks",
+                        "title": "Receive and verify webhooks",
+                        "practice": "Build a FastAPI webhook endpoint that verifies an HMAC signature over the raw body, rejects stale timestamps, ignores duplicate event IDs and queues the work.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "Email notifications",
+                "lessons": [
+                    {
+                        "id": "int-email-smtp",
+                        "title": "Send email with SMTP and templates",
+                        "practice": "Send an order-confirmation email with HTML and plain-text parts rendered from Jinja2 templates, and capture it with a local SMTP server.",
+                        "minutes": 40,
+                    },
+                    {
+                        "id": "int-email-providers",
+                        "title": "Transactional email providers and deliverability",
+                        "practice": "Put an HTTP email API behind an `EmailSender` interface, add one-click unsubscribe headers, and keep a suppression list fed by bounces and complaints.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "SMS and phone numbers",
+                "lessons": [
+                    {
+                        "id": "int-sms",
+                        "title": "Validate phone numbers and send SMS",
+                        "practice": "Normalise phone numbers to E.164, send an SMS through Twilio's API, and update the message's status from a signed status callback.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "WhatsApp Business",
+                "lessons": [
+                    {
+                        "id": "int-whatsapp-templates",
+                        "title": "Send WhatsApp template messages",
+                        "practice": "Send an approved order-update template with body parameters through the WhatsApp Cloud API, and send free-form text only inside the 24-hour window.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "int-whatsapp-chat",
+                        "title": "Build a WhatsApp chatbot with webhooks",
+                        "practice": "Answer Meta's webhook handshake, verify signatures, reply to incoming messages with interactive buttons, and record delivery and read statuses.",
+                        "minutes": 50,
+                    },
+                ],
+            },
+            {
+                "title": "OTP verification",
+                "lessons": [
+                    {
+                        "id": "int-otp-service",
+                        "title": "Send and verify OTPs over SMS, WhatsApp and email",
+                        "practice": "Build `/otp/send` and `/otp/verify` endpoints on Redis with hashed codes, expiry, attempt limits, resend cooldowns and a choice of channel.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "int-otp-phone-binding",
+                        "title": "Bind phone numbers to accounts, with managed verification and TOTP",
+                        "practice": "Link a verified phone number to an account, notify the old number when it changes, add authenticator-app TOTP, and block SMS pumping with country and prefix limits.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "Payment gateways",
+                "lessons": [
+                    {
+                        "id": "int-payments-gateway",
+                        "title": "Accept payments with a gateway: orders, checkout and signatures",
+                        "practice": "Create a Razorpay order on the server, open Checkout in the browser, and verify the payment signature before marking the order paid.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "int-payments-webhooks",
+                        "title": "Payment webhooks, captures and refunds",
+                        "practice": "Handle `payment.captured`, `payment.failed` and `refund.processed` webhooks idempotently, and issue partial refunds that can never exceed the captured amount.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "int-payments-ledger",
+                        "title": "Transactions, ledgers and reconciliation",
+                        "practice": "Record payments with a state machine and a double-entry ledger, then reconcile them against the gateway's settlement report.",
+                        "minutes": 50,
+                    },
+                ],
+            },
+            {
+                "title": "Notification handler",
+                "lessons": [
+                    {
+                        "id": "int-notifications",
+                        "title": "Build one notification handler for every channel",
+                        "practice": "Write a `NotificationService` that picks channels from user preferences, renders a template per channel, skips duplicates, respects quiet hours and falls back from WhatsApp to SMS to email.",
+                        "minutes": 50,
+                    },
+                    {
+                        "id": "int-notification-delivery",
+                        "title": "Deliver notifications reliably: outbox, queues and status tracking",
+                        "practice": "Save notifications with a transactional outbox, dispatch them from a worker with retries and a dead-letter state, and update delivery status from provider webhooks.",
+                        "minutes": 50,
+                    },
+                ],
+            },
+            {
+                "title": "Test and ship",
+                "lessons": [
+                    {
+                        "id": "int-testing",
+                        "title": "Test integrations without calling real providers",
+                        "practice": "Test SMS, WhatsApp and payment code with `respx`, fakes and signed webhook fixtures, and write a sandbox smoke test that skips when credentials aren't set.",
+                        "minutes": 40,
+                    },
+                    {
+                        "id": "int-production",
+                        "title": "Run integrations in production",
+                        "practice": "Add circuit breakers with provider failover, an outbound rate limit and masked logging, and check the go-live list for secrets, consent and compliance.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+        ],
+    },
+    {
         "id": "postgres",
         "title": "PostgreSQL and SQL",
         "subtitle": "Store, query and protect data with the leading open-source database.",
@@ -985,6 +1129,150 @@ COURSES = [
                         "title": "Ship to production: accessibility, security and deployment",
                         "practice": "Make a product card accessible, sanitise untrusted HTML and links, keep secrets out of the bundle, and deploy with the right caching headers.",
                         "minutes": 45,
+                    },
+                ],
+            },
+        ],
+    },
+    {
+        "id": "linux",
+        "title": "Linux and the Command Line",
+        "subtitle": "Master the commands, shell scripting and server skills every backend developer is asked about.",
+        "level": "Beginner to advanced",
+        "modules": [
+            {
+                "title": "Getting started",
+                "lessons": [
+                    {
+                        "id": "linux-basics",
+                        "title": "What Linux is, and how to get a terminal",
+                        "practice": "Open a Linux shell (WSL on Windows), find your distribution, kernel, user and shell, and explore `/etc`, `/var/log` and `/proc`.",
+                        "minutes": 30,
+                    },
+                    {
+                        "id": "linux-files",
+                        "title": "Navigate the file system and manage files",
+                        "practice": "Create a project tree with brace expansion, copy and rename files with wildcards, make a symbolic link, and find files by name, size and age.",
+                        "minutes": 35,
+                    },
+                ],
+            },
+            {
+                "title": "Text and pipelines",
+                "lessons": [
+                    {
+                        "id": "linux-text",
+                        "title": "View and slice text: less, tail, sort, uniq and cut",
+                        "practice": "From a web server access log, show the last requests, count requests per status code and find the busiest paths.",
+                        "minutes": 35,
+                    },
+                    {
+                        "id": "linux-grep-sed-awk",
+                        "title": "Search and transform text with grep, sed, awk and jq",
+                        "practice": "Find errors across a directory of logs, change config values in place with sed, and total bytes per endpoint with awk.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "linux-pipes",
+                        "title": "Redirection, pipes, exit codes and xargs",
+                        "practice": "Send output and errors to different files, total values across files in one pipeline, and process file names with spaces safely.",
+                        "minutes": 40,
+                    },
+                ],
+            },
+            {
+                "title": "Users, permissions and software",
+                "lessons": [
+                    {
+                        "id": "linux-permissions",
+                        "title": "Users, groups and file permissions",
+                        "practice": "Make a script executable, protect a secrets file, set up a shared setgid directory, and explain each file's octal mode.",
+                        "minutes": 40,
+                    },
+                    {
+                        "id": "linux-env-packages",
+                        "title": "Environment variables, shell startup files and packages",
+                        "practice": "Add a directory to PATH permanently and idempotently, create aliases in `~/.bashrc`, and install, inspect and remove a package with apt.",
+                        "minutes": 35,
+                    },
+                ],
+            },
+            {
+                "title": "Processes and services",
+                "lessons": [
+                    {
+                        "id": "linux-processes",
+                        "title": "Processes, signals and background jobs",
+                        "practice": "Find processes with ps and pgrep, stop one gracefully with SIGTERM and fall back to SIGKILL, and keep a job running after logout.",
+                        "minutes": 40,
+                    },
+                    {
+                        "id": "linux-systemd",
+                        "title": "Services, logs and scheduled jobs with systemd and cron",
+                        "practice": "Write a systemd unit for a FastAPI app and a timer for a nightly backup, check them with `systemd-analyze`, and read logs with journalctl.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "Networking and remote access",
+                "lessons": [
+                    {
+                        "id": "linux-networking",
+                        "title": "Networking commands: ip, ss, curl and dig",
+                        "practice": "Find which process listens on a port, time an HTTP request with curl, test open ports, and resolve names.",
+                        "minutes": 40,
+                    },
+                    {
+                        "id": "linux-ssh",
+                        "title": "SSH keys, tunnels, rsync and tmux",
+                        "practice": "Create an Ed25519 key, add host aliases with a jump host to `~/.ssh/config`, sync a directory with rsync, and keep a session alive with tmux.",
+                        "minutes": 40,
+                    },
+                ],
+            },
+            {
+                "title": "Storage and troubleshooting",
+                "lessons": [
+                    {
+                        "id": "linux-disks",
+                        "title": "Disks, space and archives",
+                        "practice": "Find what fills a disk with df and du, check inodes, and create, verify and restore a compressed tar backup.",
+                        "minutes": 35,
+                    },
+                    {
+                        "id": "linux-troubleshooting",
+                        "title": "Troubleshoot a slow or broken server",
+                        "practice": "Run a triage of load, memory, processes, disks and logs, then find and release a deleted log file that still fills the disk.",
+                        "minutes": 45,
+                    },
+                ],
+            },
+            {
+                "title": "Shell scripting",
+                "lessons": [
+                    {
+                        "id": "linux-bash-basics",
+                        "title": "Bash scripting: variables, conditions, loops and functions",
+                        "practice": "Write a script that validates its arguments and reports the largest files in a directory using a loop and functions.",
+                        "minutes": 45,
+                    },
+                    {
+                        "id": "linux-bash-robust",
+                        "title": "Robust Bash: strict mode, getopts, traps and locks",
+                        "practice": "Build a backup script with `set -euo pipefail`, getopts options, a cleanup trap, a flock lock, timestamped logs and backup rotation.",
+                        "minutes": 50,
+                    },
+                ],
+            },
+            {
+                "title": "Linux servers in practice",
+                "lessons": [
+                    {
+                        "id": "linux-deploy",
+                        "title": "Deploy a FastAPI app on a Linux server",
+                        "practice": "Provision an Ubuntu server: a sudo user, key-only SSH, a firewall, the app under systemd, Nginx as a reverse proxy with HTTPS, and a deploy script with rollback.",
+                        "minutes": 60,
                     },
                 ],
             },

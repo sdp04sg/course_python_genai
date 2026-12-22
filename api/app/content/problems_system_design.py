@@ -620,7 +620,7 @@ PROBLEMS = [
                 "- How do you test templates safely? Render previews, and send to internal accounts with a dry-run flag before a campaign goes out.",
             ),
         ],
-        ["sd-queues", "be-jobs", "sd-reliability"],
+        ["sd-queues", "be-jobs", "sd-reliability", "int-notifications", "int-notification-delivery"],
         tags=["Queues", "Idempotency", "Fan-out"],
     ),
     # ------------------------------------------------------------------ product and platform designs
@@ -1258,7 +1258,7 @@ PROBLEMS = [
                 "- How do you handle currencies? Store integer minor units with a currency code, never floats, and record the exchange rate used.",
             ),
         ],
-        ["pg-transactions", "sd-reliability", "sd-microservices"],
+        ["pg-transactions", "sd-reliability", "sd-microservices", "int-payments-webhooks", "int-payments-ledger"],
         tags=["Idempotency", "Ledger", "Outbox"],
     ),
     problem(

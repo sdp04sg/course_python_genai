@@ -127,10 +127,12 @@ def test_courses_and_progress_are_available_and_persisted(tmp_path):
             "python-advanced",
             "fastapi",
             "backend",
+            "integrations",
             "postgres",
             "mongodb",
             "typescript",
             "react",
+            "linux",
             "docker",
             "system-design",
             "genai",
@@ -159,7 +161,7 @@ def test_curriculum_lessons_are_complete_and_ids_are_unique():
                 assert lesson["minutes"] > 0
                 lesson_ids.append(lesson["id"])
     assert len(lesson_ids) == len(set(lesson_ids))
-    assert len(lesson_ids) == 173
+    assert len(lesson_ids) == 205
 
 
 def test_every_lesson_has_a_tutorial_and_a_valid_quiz():
@@ -207,6 +209,8 @@ def test_course_interview_endpoint_groups_questions_by_lesson(tmp_path):
             ("mongodb", "MongoDB and NoSQL", 11),
             ("system-design", "System Design", 16),
             ("react", "React from Basics to Advanced", 18),
+            ("integrations", "Third-Party Integrations", 16),
+            ("linux", "Linux and the Command Line", 16),
         ]:
             body = client.get(f"/api/courses/{course_id}/interview").json()
             assert body["course_title"] == title
@@ -305,7 +309,7 @@ def test_interview_problems_are_complete_and_ids_are_unique():
     assert len(problem_ids) == len(set(problem_ids))
     # Solved problems share the progress table with lessons, so ids must not collide.
     assert not set(problem_ids) & lesson_ids
-    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 46, "react": 10, "system-design": 19}
+    assert {course: len(items) for course, items in COURSE_PROBLEMS.items()} == {"dsa": 46, "integrations": 10, "linux": 10, "react": 10, "system-design": 19}
 
     for item in (item for problems in COURSE_PROBLEMS.values() for item in problems):
         assert item["title"] and item["category"] and item["prompt"], item["id"]
@@ -328,7 +332,7 @@ def test_interview_problem_solutions_run():
 def test_problems_endpoint_and_problem_progress(tmp_path):
     with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
         counts = {course["id"]: course["problem_count"] for course in client.get("/api/courses").json()}
-        assert counts["dsa"] == 46 and counts["system-design"] == 19 and counts["react"] == 10 and counts["python"] == 0
+        assert counts["dsa"] == 46 and counts["system-design"] == 19 and counts["react"] == 10 and counts["integrations"] == 10 and counts["linux"] == 10 and counts["python"] == 0
 
         body = client.get("/api/courses/dsa/problems").json()
         assert body["course_title"] == "Data Structures and Algorithms with Python"
@@ -344,6 +348,11 @@ def test_lessons_link_to_the_problems_that_practise_them(tmp_path):
     with TestClient(create_app(tmp_path / "progress.sqlite3")) as client:
         hashing = client.get("/api/lessons/dsa-hashing").json()
         assert {"id": "two-sum", "title": "Two Sum", "difficulty": "Easy", "course_id": "dsa"} in hashing["problems"]
+        webhooks = client.get("/api/lessons/int-webhooks").json()
+        assert {"id": "int-verify-signed-webhook", "title": "Verify a Signed Webhook with Secret Rotation",
+                "difficulty": "Easy", "course_id": "integrations"} in webhooks["problems"]
+        delivery = client.get("/api/lessons/int-notification-delivery").json()
+        assert {item["id"] for item in delivery["problems"]} >= {"int-outbox-dispatcher", "design-notification-system"}
         rate_limiting = client.get("/api/lessons/sd-rate-limiting").json()
         assert any(item["id"] == "design-rate-limiter" for item in rate_limiting["problems"])
         assert client.get("/api/lessons/python-setup").json()["problems"] == []

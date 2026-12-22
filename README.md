@@ -1,10 +1,10 @@
 # Build & Learn
 
-A standalone, step-by-step learning app for Python (beginner to advanced), data structures and algorithms, FastAPI, server-side fundamentals, PostgreSQL, MongoDB, TypeScript, React, Docker, system design, generative AI, and MCP agents, with interview preparation for every topic, including hands-on coding and system design problems. The course tracker and optional AI tutor use a FastAPI backend; lesson completion is saved in a local SQLite database.
+A standalone, step-by-step learning app for Python (beginner to advanced), data structures and algorithms, FastAPI, server-side fundamentals, third-party integrations (WhatsApp, email, SMS, OTP verification and payment gateways), PostgreSQL, MongoDB, TypeScript, React, Linux and the command line, Docker, system design, generative AI, and MCP agents, with interview preparation for every topic, including hands-on coding and system design problems. The course tracker and optional AI tutor use a FastAPI backend; lesson completion is saved in a local SQLite database.
 
 ## What is included
 
-- Thirteen practical courses with 173 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
+- Fifteen practical courses with 205 short lessons, from beginner to advanced, and a build-it-yourself exercise in each lesson:
 
   | # | Course | Level | Lessons |
   | --- | --- | --- | --- |
@@ -13,21 +13,25 @@ A standalone, step-by-step learning app for Python (beginner to advanced), data 
   | 3 | Advanced Python | Advanced | 14 |
   | 4 | FastAPI in Practice (including JWT auth and SQLAlchemy) | Beginner to intermediate | 10 |
   | 5 | Server-Side Fundamentals (HTTP, REST, auth, security, Redis, background jobs, real time, concurrency, observability) | Intermediate | 11 |
-  | 6 | PostgreSQL and SQL | Beginner to advanced | 16 |
-  | 7 | MongoDB and NoSQL | Beginner to advanced | 11 |
-  | 8 | TypeScript for Applications | Beginner | 10 |
-  | 9 | React from Basics to Advanced (an online store with Redux Toolkit and Zustand, TanStack Query, email OTP sign-in, Stripe payments, React 19 and Next.js) | Beginner to advanced | 18 |
-  | 10 | Docker for Developers (and an introduction to Kubernetes) | Beginner to advanced | 14 |
-  | 11 | System Design (scaling, caching, sharding, consensus, object storage, streaming, queues, reliability, case studies) | Intermediate to advanced | 16 |
-  | 12 | Generative AI with Python (including RAG: chunking, pgvector, hybrid search, reranking and RAG evaluation) | Intermediate | 13 |
-  | 13 | Agents and MCP (including serving RAG over MCP) | Intermediate | 11 |
+  | 6 | Third-Party Integrations (WhatsApp Cloud API templates and chatbots, email with SMTP and providers, SMS with Twilio, OTP verification and phone binding, Razorpay and Stripe payments, webhooks, ledgers and a notification handler) | Intermediate to advanced | 16 |
+  | 7 | PostgreSQL and SQL | Beginner to advanced | 16 |
+  | 8 | MongoDB and NoSQL | Beginner to advanced | 11 |
+  | 9 | TypeScript for Applications | Beginner | 10 |
+  | 10 | React from Basics to Advanced (an online store with Redux Toolkit and Zustand, TanStack Query, email OTP sign-in, Stripe payments, React 19 and Next.js) | Beginner to advanced | 18 |
+  | 11 | Linux and the Command Line (files, grep/sed/awk, pipes, permissions, processes, systemd, networking, SSH, disks, troubleshooting, Bash scripting, deploying a server) | Beginner to advanced | 16 |
+  | 12 | Docker for Developers (and an introduction to Kubernetes) | Beginner to advanced | 14 |
+  | 13 | System Design (scaling, caching, sharding, consensus, object storage, streaming, queues, reliability, case studies) | Intermediate to advanced | 16 |
+  | 14 | Generative AI with Python (including RAG: chunking, pgvector, hybrid search, reranking and RAG evaluation) | Intermediate | 13 |
+  | 15 | Agents and MCP (including serving RAG over MCP) | Intermediate | 11 |
 
-- Interview preparation: 424 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
+- Interview preparation: 520 interview questions, each with a model answer and an "In practice" note on where the idea is used in real systems. Every lesson has at least two, and most have three. Each course also has an **Interview prep** page that collects all of its questions for revision.
 
-- Problem solving: 75 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
+- Problem solving: 95 interview problems with hints you reveal one at a time and full worked answers, on a **Problem solving** page for each course that has them:
   - **DSA**: 46 coding problems (6 easy, 34 medium, 6 hard) across 13 patterns, from hashing and sliding windows to graphs, dynamic programming and bit manipulation. Each has an approach, a runnable Python solution with tests, its complexity, and follow-up questions.
   - **System design**: 16 design problems (rate limiter, key-value store, web crawler, video streaming, payments, collaborative editor and more), answered with requirements, estimates, a high-level design, deep dives and trade-offs, plus 3 object-oriented (low-level) design problems with Python code.
   - **React**: 10 frontend machine-coding problems (cart totals, star rating, OTP input, debounced search, `useFetch`, undo/redo, autocomplete, a store built on `useSyncExternalStore` and more), each with a solution and Testing Library tests.
+  - **Third-Party Integrations**: 10 backend coding problems (signed webhooks with secret rotation, retries with `Retry-After`, E.164 phone numbers, SMS segment counting, an OTP manager, the WhatsApp 24-hour window, idempotent payment webhooks, notification routing with quiet hours, an outbox dispatcher with leases, and provider failover with circuit breakers), each with a runnable Python solution and tests.
+  - **Linux**: 10 command-line and shell-scripting problems (top IPs in a log, status-code reports, safe cleanup with find, replacing config values across files, slowest endpoints, freeing a busy port, diagnosing a full disk, error spikes per minute, a self-healing health check and duplicate files), each a Bash script with its own tests.
   - Mark problems as solved to track them; lesson pages link to the problems that practise them.
 
 - A persistent progress tracker, with course and overall completion percentages.
@@ -80,6 +84,25 @@ Open the local URL printed by Vite (usually `http://localhost:5173`).
 4. Choose **Continue learning** to jump to the next incomplete lesson.
 5. Ask the learning coach for an explanation or hint after configuring an AI provider.
 6. Follow the courses in order to finish with a Python MCP server and an AI study-assistant capstone.
+
+## Send yourself a test notification
+
+The Third-Party Integrations course teaches with fake providers, so nothing is sent while you learn. To see a real WhatsApp message, email and SMS arrive on your own phone, fill in the provider settings in `api/.env` (git-ignored; `.env.example` lists them all) and run `scripts/send_test_notifications.py`.
+
+1. **Your details**: set `NOTIFY_WHATSAPP_TO` and `NOTIFY_SMS_TO` to your number with the country code (for example `919876543210`), and `NOTIFY_EMAIL_TO` to your email address.
+2. **WhatsApp** (free test number): at developers.facebook.com, create an app of type Business and add the **WhatsApp** product. Under **WhatsApp > API Setup**, add your own number to the "To" list and confirm it with the code WhatsApp sends. Then copy the **temporary access token** into `WHATSAPP_TOKEN` and the **Phone number ID** into `WHATSAPP_PHONE_NUMBER_ID`. The temporary token expires after 24 hours; generate a new one, or create a system user token for longer use.
+3. **Email** (Gmail): turn on 2-Step Verification for your Google account, create an app password at myaccount.google.com/apppasswords, and set `SMTP_USERNAME` to your Gmail address and `SMTP_PASSWORD` to the 16-character app password.
+4. **SMS** (optional, Twilio): a trial account at console.twilio.com gives you `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` and a trial number for `TWILIO_FROM`. Trial accounts can only text verified numbers, and SMS to Indian numbers may need DLT registration.
+
+Then, from the `api` folder:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\send_test_notifications.py --dry-run         # check the settings
+.\.venv\Scripts\python.exe scripts\send_test_notifications.py                   # send on every configured channel
+.\.venv\Scripts\python.exe scripts\send_test_notifications.py --only whatsapp
+```
+
+WhatsApp first delivers the `hello_world` template. Reply to it from your phone, and for the next 24 hours you can also send free-form text with `--only whatsapp --text "Hello"`. Channels that aren't configured are skipped, and errors come with a hint, such as how to fix "number not in allowed list".
 
 ## Verify the projects
 
